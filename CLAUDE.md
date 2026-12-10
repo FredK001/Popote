@@ -12,8 +12,8 @@ The app name is provisional: use `APP_NAME` from `src/lib/config.ts`, never the 
 |---|---|
 | Framework | Next.js 16.3 (App Router, Turbopack), React 19.3, TypeScript 6.0 strict |
 | Style | Tailwind CSS 4.3 driven by tokens (`src/styles/tokens.css` → `@theme` in `src/app/globals.css`) |
-| Data, auth, files | Supabase (Postgres 17, Auth, Storage), EU region, project `dlyxwupqucwiglrdrnho` |
-| Hosting | **Vercel** (project `popote`, https://popote-weld.vercel.app), functions in Paris `cdg1` (`vercel.json`). Netlify was left on 2026-10-05: free credits ran out. |
+| Data, auth, files | **Shared self-hosted Supabase** on the user's VPS (https://api.kristof.works, Postgres 17, Auth, Storage), Popote lives in its **own schema `popote`** (darts uses `public`, the wine cellar `cave`). Old hosted project `dlyxwupqucwiglrdrnho` is a frozen backup, to be paused. |
+| Hosting | **OVH VPS**, https://popote.kristof.works (since 2026-12-10). Docker image `ghcr.io/fredk001/popote` (Next standalone) built by `.github/workflows/deploy-vps.yml` on push to `main`, container on `127.0.0.1:3102` behind the VPS Caddy. Shared VPS rules: `~/Sites/Kristof.works/docs/infra.md`. Vercel only redirects `popote-weld.vercel.app` there (`vercel.json`). |
 | Tests | Vitest 5 (unit), Playwright 1.63 + axe (e2e, 390 × 844), pgTAP (RLS, run in CI only) |
 | CI | GitHub Actions: `.github/workflows/ci.yml` |
 
@@ -26,10 +26,11 @@ npm run typecheck    # next typegen + tsc
 npm test             # Vitest (contrast, design guard, logic)
 npm run build && npm run e2e   # Playwright (starts `next start`)
 npx supabase migration new <name>   # new migration file
-npm run db:link      # link the CLI to the remote project (asks for the DB password)
-npm run db:push      # apply pending migrations to the remote project
-npm run db:test:remote   # run pgTAP RLS tests on the remote project, rolled back (no Docker)
-npx supabase db advisors --linked --type security   # Supabase security linter
+# db:link / db:push / db:test:remote / advisors still target the OLD hosted project: do not use.
+# New migration on the VPS: write it in supabase/migrations/ (schema `popote.`), let CI test it,
+# then show Fred the command and, once approved, run it on the VPS in one transaction:
+#   docker exec -i supabase-db psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -1 -f <file>
+# (copy the file into the container first; see ops/vps-migration/1-schema.sh).
 ```
 
 ## Conventions
@@ -62,13 +63,14 @@ npx supabase db advisors --linked --type security   # Supabase security linter
 - Social (phase 5): `activity` is written by triggers only (recipe published, adopted, cooked) and read only through `friends_feed()`; `recipe_cooks()` and the feed check `can_read_recipe()` so nobody sees a recipe they could not open. Shopping items are private (own rows only).
 - « À la une » covers the whole community but only recipes whose author ticked « Proposer à la une » (`recipes.featured`, off by default, user decision); those recipes and their authors' first names become readable by any signed-in user. Monthly challenge themes live in `fr.ts` (`challenge.themes`), keyed by Paris month; joining one is an explicit opt-in on « Je l'ai faite ! » (photo visible to everyone). Badges are computed from `my_stats()`, thresholds in `src/lib/badges.ts`.
 - « Frigo vide » works without AI: `fridge_recipes()` (notebook + friends' shared recipes) matched in `src/lib/fridge.ts`, used both by `/frigo` and by the MCP tool `popote_find_recipes_from_fridge`. Keep the OAuth consent text (`consent.can`) in sync with what MCP tools can read.
-- pgTAP tests run against the live remote DB (`db:test:remote`): never count rows globally, always filter on the test's own ids.
+- pgTAP tests run in CI (`database` job). Never count rows globally, always filter on the test's own ids. Tests create users in `auth.users` then call `popote.create_profile_for()` (no trigger on the shared `auth.users`).
 
 ## Decisions
 
 - **No Docker on the dev machine** (user decision, it slows the computer down). No local Supabase stack: develop against the remote project; migrations and pgTAP RLS tests run in CI (`database` job), where runners have Docker.
 
-- **Auth e-mails via SendGrid SMTP** (same account as the user's AppFlechettes project), set in Supabase → Authentication → Emails → SMTP Settings. Templates "Magic link or OTP" and "Confirm signup" link to `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email` and show `{{ .Token }}` (6-digit fallback). `/auth/confirm` also accepts a PKCE `code` (Supabase default template).
+- **Auth e-mails**: shared Brevo SMTP and neutral templates of the VPS Supabase (kristof.works repo, `server/supabase/mail/`), link + 6-digit `{{ .Token }}`. `/auth/confirm` accepts `token_hash` and a PKCE `code`. Auth settings are shared with the user's other apps: change them only through infra.md. (SendGrid, used on the hosted project, ran out of credits in Oct. 2026.)
+- **Profiles are created on the first visit** (`popote.ensure_profile()`, called by `getProfile` and by `/mcp` after token check), never by a trigger on `auth.users`, which is shared with darts and the cellar. The redirect URL `https://popote.kristof.works/**` is in the VPS `ADDITIONAL_REDIRECT_URLS`.
 - **Remote DB tests without Docker**: `scripts/tap2do.py` wraps each pgTAP file in a DO block that always ends with an exception, so nothing is committed; run through `supabase db query --linked`. Tests must not assume an empty database (filter on the test's own ids).
 - **Pending "add to notebook" action**: the claim URL `/r/{token}/ajouter` is carried as `?next=` through Supabase (inside the e-mail link, the code form, Google's redirect) and onboarding. No localStorage. `claim_share()` adds the entry with `received_from` and creates the friendship.
 - **Public share page** reads with the service role (`getPublicShare`), exposing only that recipe, the sender's first name/avatar and first names along the genealogy. Never indexed.
@@ -80,11 +82,11 @@ npx supabase db advisors --linked --type security   # Supabase security linter
 - **Ingredient catalogue**: closed list of 44 keys (36 ingredients + 8 family generics) in `src/lib/recipes/ingredient-catalog.ts`, each with a `g-{key}` picto, family, aisle and tint. Manual entry and JSON-LD guess keys from names; the AI must pick from the list.
 - **Anti-abuse**: `ai_rate_check()` (service role) allows 10 AI requests/min/user (20 link fetches).
 - **Signed-in e2e** create throwaway users through the admin API when `.env.local` has real keys (`tests/e2e/helpers.ts`), and delete them; in CI they are skipped.
-- **MCP connector (phase 3b)**: `/mcp` (mcp-handler 2 + @modelcontextprotocol/server 2), tools `popote_list_categories`, `popote_list_ingredient_keys`, `popote_create_recipe` (input = the shared draft schema). OAuth 2.1 is the **Supabase Auth OAuth server** (dynamic client registration, PKCE); `/mcp` only verifies the bearer token with `getClaims(token)` and calls Supabase as the user (RLS applies). Metadata at `/.well-known/oauth-protected-resource/mcp` (resource = `{origin}/mcp`). Consent UI at `/oauth/consent` (Supabase "Authorization path"). Tool results link to `/recette/{id}?photo=1`, which invites to add the dish photo.
+- **MCP connector (phase 3b)**: `/mcp` (mcp-handler 2 + @modelcontextprotocol/server 2), tools `popote_list_categories`, `popote_list_ingredient_keys`, `popote_create_recipe` (input = the shared draft schema). OAuth 2.1 is the **Supabase Auth OAuth server** (dynamic client registration, PKCE); `/mcp` only verifies the bearer token with `getClaims(token)` and calls Supabase as the user (RLS applies). Metadata at `/.well-known/oauth-protected-resource/mcp` (resource = `{origin}/mcp`). OAuth issuer `https://api.kristof.works` (metadata announces the Supabase origin); the consent page is the shared one at `https://kristof.works/oauth/consent`, so Popote's own `/oauth/consent` is unused on the VPS. Supabase clients pass `db: { schema: DB_SCHEMA }` (`src/lib/supabase/schema.ts`). Tool results link to `/recette/{id}?photo=1`, which invites to add the dish photo.
 - **PWA (phase 4)**: hand-written `public/sw.js` instead of Serwist (Serwist's Turbopack mode serves the worker through a generated route with its own scope rules; our caching rules for personal pages are simpler to state by hand). Network-first for the notebook and recipe pages (kept offline, max 60), cache-first for build assets, icons and photos (max 80), RSC payloads network-only (Next falls back to a full navigation offline), auth/API/MCP never cached, caches cleared on sign-out. Offline fallback `/hors-ligne`. Registered in production only. Bump `VERSION` in `sw.js` to drop old caches.
 - **Install**: Android/Chrome uses `beforeinstallprompt` with our own button; iPhone gets a two-step Safari guide; the banner (signed-in, not installed) stays away 14 days once closed (localStorage, optional). After adding a recipe from a share link, the install offer appears.
 - **Web Push**: VAPID keys in env (`NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`); `push_subscriptions` per device. Sent with `after()`: friends when a recipe is created (app or MCP), the sender when someone adds their shared recipe. On iPhone, push works only in the installed app (iOS 16.4+): the UI says so instead of offering a dead button.
-- **Hosting moved to Vercel** (2026-10-05): Netlify's free plan blocked deploys after its monthly credits ran out, and its functions ran in the US far from Supabase (EU). Vercel runs functions in Paris (`regions: ["cdg1"]`): ~0.1 s server responses instead of ~0.5 s. Headers (security, `sw.js` no-cache) live in `next.config.ts` so they work on any host. Pages still load data in one parallel round trip, layouts never block, `loading.tsx` skeletons show instantly, `staleTimes.dynamic = 30`.
+- **Hosting moved to Vercel** (2026-10-05): Netlify's free plan blocked deploys after its monthly credits ran out, and its functions ran in the US far from Supabase (EU). Vercel runs functions in Paris (`regions: ["cdg1"]`): ~0.1 s server responses instead of ~0.5 s. Headers (security, `sw.js` no-cache) live in `next.config.ts` so they work on any host. Pages still load data in one parallel round trip, layouts never block, `loading.tsx` skeletons show instantly, `staleTimes.dynamic = 30`. **Superseded on 2026-12-10**: moved to the VPS (same region as the database, one host for all the user's apps).
 - **TypeScript 6.0, not 7.0**: typescript-eslint 8.x supports `<6.1`. Revisit when it supports TS 7.
 - **ESLint 9.39**: ESLint 10 crashes `eslint-plugin-react` bundled with `eslint-config-next` 16.3.
 - **Tailwind v4** chosen over CSS Modules (user decision), locked down to tokens.
@@ -93,4 +95,4 @@ npx supabase db advisors --linked --type security   # Supabase security linter
 - Accessibility adjustments vs mockup: unchecked ingredient tick ring uses `encre-3` (3:1 non-text contrast) instead of `trait`; checked tiles don't fade text to 60% (would fail AA); text buttons, active tab use `tomate-dark`.
 - Icon buttons are 48px (mockup: 44) to meet the 48px target rule.
 - **AI is the user's own subscription, optional** (user decision, 2026-10-04): Popote pays for no AI call and stores no API key. ChatGPT: "Sign in with ChatGPT" button in-app (plan usage, OAuth), hidden until OpenAI grants access (waitlist; repo stays private for now). Claude: Anthropic forbids subscription use in third-party apps, so a Popote MCP connector added in the Claude app (also usable from ChatGPT). No personal API keys, no monthly quota; manual entry and JSON-LD link import work without AI. Brief §5 is the reference.
-- `netlify.toml` is kept only as a fallback; production is Vercel. Never set `AI_FAKE_PROVIDER` in production env vars.
+- `netlify.toml` and Vercel are leftovers; production is the VPS. Never set `AI_FAKE_PROVIDER` in production env (`/opt/mcp-popote/app.env`).
