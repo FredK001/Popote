@@ -34,7 +34,7 @@ export async function sendMagicLink(_prev: LoginState, formData: FormData): Prom
       shouldCreateUser: true,
       // The e-mail template appends &token_hash=…&type=email to this URL.
       emailRedirectTo: `${origin}/auth/confirm?next=${encodeURIComponent(next)}`,
-      // Stored on sign-up only; copied into profiles.first_name by a trigger.
+      // Stored on sign-up only; copied into profiles.first_name by ensure_profile() on the first visit.
       data: { first_name: firstName.slice(0, 50) },
     },
   });
