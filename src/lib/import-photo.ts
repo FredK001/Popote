@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { fetchImage } from "@/lib/fetch-page";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { PopoteClient } from "@/lib/supabase/schema";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -14,7 +14,7 @@ export async function importRecipePhoto(
   userId: string,
   imageUrl: string,
   /** Client acting as the user (the MCP connector passes its own; defaults to the cookie session). */
-  client?: SupabaseClient,
+  client?: PopoteClient,
 ): Promise<string | null> {
   try {
     const original = await fetchImage(imageUrl);

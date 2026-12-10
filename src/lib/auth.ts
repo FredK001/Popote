@@ -15,11 +15,19 @@ export const getProfile = cache(async (): Promise<Profile | null> => {
   const userId = await getUserId();
   if (!userId) return null;
   const supabase = await createClient();
-  const { data } = await supabase
-    .from("profiles")
-    .select("id, first_name, avatar_url, avatar_color, notebook_name, notebook_color, onboarded_at")
-    .eq("id", userId)
-    .single();
+  const read = () =>
+    supabase
+      .from("profiles")
+      .select("id, first_name, avatar_url, avatar_color, notebook_name, notebook_color, onboarded_at")
+      .eq("id", userId)
+      .maybeSingle();
+  let { data } = await read();
+  if (!data) {
+    // Auth is shared with other apps on the same Supabase: the Popote profile is created
+    // on the first visit (then onboarding asks for the notebook name and cover).
+    await supabase.rpc("ensure_profile");
+    ({ data } = await read());
+  }
   return (data as Profile | null) ?? null;
 });
 
