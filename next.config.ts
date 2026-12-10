@@ -5,6 +5,8 @@ const supabaseHost = process.env.NEXT_PUBLIC_SUPABASE_URL
   : "dlyxwupqucwiglrdrnho.supabase.co";
 
 const nextConfig: NextConfig = {
+  // Self-contained server (.next/standalone/server.js) for the Docker image run on the VPS.
+  output: "standalone",
   // Lets a phone on the same Wi-Fi use the dev server (http://192.168.x.y:3000). Dev only.
   allowedDevOrigins: ["192.168.*.*", "10.*.*.*", "*.local"],
   experimental: {

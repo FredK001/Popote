@@ -1,0 +1,84 @@
+# Popote on the VPS (popote.kristof.works). Same model as the cave's MCP connector
+# (kristof-works docs/infra.md, "Connecteurs MCP"): image on GHCR (private), then a request
+# file dropped with a write-only rrsync key into /var/spool/kw-mcp/popote; root's
+# kw-mcp-update@popote pulls and restarts /opt/mcp-popote. `deploy` gets no Docker right.
+#
+# Public build values come from repository variables (Settings > Variables), not secrets:
+# they end up in the browser bundle anyway.
+name: Deploy VPS (popote.kristof.works)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps-popote
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/fredk001/popote
+  SITE: https://popote.kristof.works
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Unit tests run inside the build (Dockerfile: npm test before next build).
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+            NEXT_PUBLIC_VAPID_PUBLIC_KEY=${{ vars.NEXT_PUBLIC_VAPID_PUBLIC_KEY }}
+            NEXT_PUBLIC_SITE_URL=${{ env.SITE }}
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Ask the VPS to update the container
+        env:
+          DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/vps && chmod 600 ~/.ssh/vps
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          umask 077
+          printf 'TAG=%s\nTOKEN=%s\n' "$GITHUB_SHA" "$GHCR_TOKEN" > "$RUNNER_TEMP/request"
+          rsync --chmod=F600 -e "ssh -i ~/.ssh/vps -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            "$RUNNER_TEMP/request" deploy@51.38.114.49:./request
+          rm -f "$RUNNER_TEMP/request"
+
+      - name: Wait for the new version
+        run: |
+          for i in $(seq 1 60); do
+            v="$(curl -fsS "$SITE/api/version" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+            [ "$v" = "$GITHUB_SHA" ] && break
+            sleep 3
+          done
+          test "$v" = "$GITHUB_SHA" || { echo "::error::version en ligne : '${v:-aucune}'"; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$SITE/connexion")" = 200
+          echo "Popote en ligne : $SITE ($v)"
