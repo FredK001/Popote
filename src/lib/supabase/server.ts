@@ -2,12 +2,14 @@ import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { publicEnv } from "@/lib/env";
+import { DB_SCHEMA } from "./schema";
 
 /** Supabase client for Server Components, Server Actions and Route Handlers (acts as the user). */
 export async function createClient() {
   const cookieStore = await cookies();
 
   return createServerClient(publicEnv.supabaseUrl(), publicEnv.supabaseAnonKey(), {
+    db: { schema: DB_SCHEMA },
     cookies: {
       getAll() {
         return cookieStore.getAll();

@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { publicEnv, requireEnv } from "@/lib/env";
+import { DB_SCHEMA } from "./schema";
 
 /**
  * Service-role client: bypasses RLS. Server only, for narrow tasks
@@ -10,6 +11,6 @@ export function createAdminClient() {
   return createClient(
     publicEnv.supabaseUrl(),
     requireEnv("SUPABASE_SERVICE_ROLE_KEY", process.env.SUPABASE_SERVICE_ROLE_KEY),
-    { auth: { persistSession: false, autoRefreshToken: false } },
+    { db: { schema: DB_SCHEMA }, auth: { persistSession: false, autoRefreshToken: false } },
   );
 }

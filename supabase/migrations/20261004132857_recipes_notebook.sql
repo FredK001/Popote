@@ -5,16 +5,16 @@
 -- profiles: avatar colour (used when there is no photo)
 -- ---------------------------------------------------------------------------
 
-alter table public.profiles
-  add column avatar_color public.color_token not null default 'tomate';
+alter table popote.profiles
+  add column avatar_color popote.color_token not null default 'tomate';
 
 -- ---------------------------------------------------------------------------
 -- recipes
 -- ---------------------------------------------------------------------------
 
-create table public.recipes (
+create table popote.recipes (
   id uuid primary key default gen_random_uuid(),
-  author_id uuid not null references public.profiles (id) on delete cascade,
+  author_id uuid not null references popote.profiles (id) on delete cascade,
   title text not null check (char_length(title) between 1 and 120),
   description text check (char_length(description) <= 2000),
   servings smallint not null default 4 check (servings between 1 and 50),
@@ -26,7 +26,7 @@ create table public.recipes (
   source_url text check (source_url ~* '^https?://'),
   origin_label text check (char_length(origin_label) <= 80),
   origin_year smallint check (origin_year between 1800 and 2100),
-  variant_of uuid references public.recipes (id) on delete set null,
+  variant_of uuid references popote.recipes (id) on delete set null,
   visibility text not null default 'friends' check (visibility in ('private', 'friends', 'link')),
   tags text[] not null default '{}',
   -- Soft delete: people who saved the recipe keep it.
@@ -35,17 +35,17 @@ create table public.recipes (
   updated_at timestamptz not null default now()
 );
 
-create index recipes_author_id_idx on public.recipes (author_id);
-create index recipes_variant_of_idx on public.recipes (variant_of);
+create index recipes_author_id_idx on popote.recipes (author_id);
+create index recipes_variant_of_idx on popote.recipes (variant_of);
 
 create trigger recipes_set_updated_at
-  before update on public.recipes
-  for each row execute function public.set_updated_at();
+  before update on popote.recipes
+  for each row execute function popote.set_updated_at();
 
-create table public.recipe_ingredients (
+create table popote.recipe_ingredients (
   -- Stable id: "ma version" overrides and the shopping list point to it.
   id uuid primary key default gen_random_uuid(),
-  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  recipe_id uuid not null references popote.recipes (id) on delete cascade,
   position smallint not null,
   quantity numeric(10, 3) check (quantity > 0),
   unit text check (char_length(unit) <= 30),
@@ -55,28 +55,28 @@ create table public.recipe_ingredients (
   uncertain boolean not null default false
 );
 
-create index recipe_ingredients_recipe_idx on public.recipe_ingredients (recipe_id, position);
+create index recipe_ingredients_recipe_idx on popote.recipe_ingredients (recipe_id, position);
 
-create table public.recipe_steps (
+create table popote.recipe_steps (
   id uuid primary key default gen_random_uuid(),
-  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  recipe_id uuid not null references popote.recipes (id) on delete cascade,
   position smallint not null,
   text text not null check (char_length(text) between 1 and 2000),
   timer_seconds integer check (timer_seconds between 1 and 86400)
 );
 
-create index recipe_steps_recipe_idx on public.recipe_steps (recipe_id, position);
+create index recipe_steps_recipe_idx on popote.recipe_steps (recipe_id, position);
 
 -- ---------------------------------------------------------------------------
 -- notebook_entries
 -- ---------------------------------------------------------------------------
 
-create table public.notebook_entries (
-  user_id uuid not null references public.profiles (id) on delete cascade,
-  recipe_id uuid not null references public.recipes (id) on delete cascade,
-  category_id uuid references public.categories (id) on delete set null,
+create table popote.notebook_entries (
+  user_id uuid not null references popote.profiles (id) on delete cascade,
+  recipe_id uuid not null references popote.recipes (id) on delete cascade,
+  category_id uuid references popote.categories (id) on delete set null,
   -- Phase 2: who sent it, and through which share.
-  received_from uuid references public.profiles (id) on delete set null,
+  received_from uuid references popote.profiles (id) on delete set null,
   share_id uuid,
   personal_note text check (char_length(personal_note) <= 2000),
   -- "Ma version": { "<ingredient id>": quantity for the recipe's base servings }
@@ -86,18 +86,18 @@ create table public.notebook_entries (
   primary key (user_id, recipe_id)
 );
 
-create index notebook_entries_recipe_idx on public.notebook_entries (recipe_id);
-create index notebook_entries_recent_idx on public.notebook_entries (user_id, last_opened_at desc nulls last);
+create index notebook_entries_recipe_idx on popote.notebook_entries (recipe_id);
+create index notebook_entries_recent_idx on popote.notebook_entries (user_id, last_opened_at desc nulls last);
 
 -- The author always has their own recipe in their notebook.
-create function public.add_recipe_to_author_notebook()
+create function popote.add_recipe_to_author_notebook()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
 begin
-  insert into public.notebook_entries (user_id, recipe_id)
+  insert into popote.notebook_entries (user_id, recipe_id)
   values (new.author_id, new.id)
   on conflict do nothing;
   return new;
@@ -105,101 +105,101 @@ end;
 $$;
 
 create trigger recipes_add_to_author_notebook
-  after insert on public.recipes
-  for each row execute function public.add_recipe_to_author_notebook();
+  after insert on popote.recipes
+  for each row execute function popote.add_recipe_to_author_notebook();
 
 -- ---------------------------------------------------------------------------
 -- RLS
 -- ---------------------------------------------------------------------------
 
-alter table public.recipes enable row level security;
-alter table public.recipe_ingredients enable row level security;
-alter table public.recipe_steps enable row level security;
-alter table public.notebook_entries enable row level security;
+alter table popote.recipes enable row level security;
+alter table popote.recipe_ingredients enable row level security;
+alter table popote.recipe_steps enable row level security;
+alter table popote.notebook_entries enable row level security;
 
-revoke all on public.recipes, public.recipe_ingredients, public.recipe_steps, public.notebook_entries from anon;
+revoke all on popote.recipes, popote.recipe_ingredients, popote.recipe_steps, popote.notebook_entries from anon;
 
 -- recipes: the author, and anyone who has it in their notebook.
 -- (Friends' recipes open up in phase 2; the public /r/[token] page reads server-side.)
 create policy "recipes: read own or saved"
-  on public.recipes for select
+  on popote.recipes for select
   to authenticated
   using (
     (select auth.uid()) = author_id
     or exists (
-      select 1 from public.notebook_entries ne
+      select 1 from popote.notebook_entries ne
       where ne.recipe_id = recipes.id and ne.user_id = (select auth.uid())
     )
   );
 
 create policy "recipes: insert as author"
-  on public.recipes for insert
+  on popote.recipes for insert
   to authenticated
   with check ((select auth.uid()) = author_id);
 
 create policy "recipes: update own"
-  on public.recipes for update
+  on popote.recipes for update
   to authenticated
   using ((select auth.uid()) = author_id)
   with check ((select auth.uid()) = author_id);
 
 -- No hard delete from clients: soft delete through deleted_at.
-revoke delete on public.recipes from authenticated;
+revoke delete on popote.recipes from authenticated;
 -- author_id, created_at and id cannot be changed.
-revoke update on public.recipes from authenticated;
+revoke update on popote.recipes from authenticated;
 grant update (
   title, description, servings, prep_minutes, cook_minutes, difficulty, photo_path,
   source_url, origin_label, origin_year, variant_of, visibility, tags, deleted_at
-) on public.recipes to authenticated;
+) on popote.recipes to authenticated;
 
 -- ingredients and steps follow their recipe.
 create policy "recipe_ingredients: read with recipe"
-  on public.recipe_ingredients for select
+  on popote.recipe_ingredients for select
   to authenticated
-  using (exists (select 1 from public.recipes r where r.id = recipe_id));
+  using (exists (select 1 from popote.recipes r where r.id = recipe_id));
 
 create policy "recipe_ingredients: write own recipe"
-  on public.recipe_ingredients for all
+  on popote.recipe_ingredients for all
   to authenticated
-  using (exists (select 1 from public.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())))
-  with check (exists (select 1 from public.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())));
+  using (exists (select 1 from popote.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())))
+  with check (exists (select 1 from popote.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())));
 
 create policy "recipe_steps: read with recipe"
-  on public.recipe_steps for select
+  on popote.recipe_steps for select
   to authenticated
-  using (exists (select 1 from public.recipes r where r.id = recipe_id));
+  using (exists (select 1 from popote.recipes r where r.id = recipe_id));
 
 create policy "recipe_steps: write own recipe"
-  on public.recipe_steps for all
+  on popote.recipe_steps for all
   to authenticated
-  using (exists (select 1 from public.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())))
-  with check (exists (select 1 from public.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())));
+  using (exists (select 1 from popote.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())))
+  with check (exists (select 1 from popote.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())));
 
 -- notebook entries: strictly personal.
 create policy "notebook_entries: read own"
-  on public.notebook_entries for select
+  on popote.notebook_entries for select
   to authenticated
   using ((select auth.uid()) = user_id);
 
 create policy "notebook_entries: update own"
-  on public.notebook_entries for update
+  on popote.notebook_entries for update
   to authenticated
   using ((select auth.uid()) = user_id)
   with check (
     (select auth.uid()) = user_id
     -- Only a default category or one of the user's own.
-    and (category_id is null or exists (select 1 from public.categories c where c.id = category_id))
+    and (category_id is null or exists (select 1 from popote.categories c where c.id = category_id))
   );
 
 create policy "notebook_entries: delete own"
-  on public.notebook_entries for delete
+  on popote.notebook_entries for delete
   to authenticated
   using ((select auth.uid()) = user_id);
 
 -- Entries are created by triggers (own recipes) or server-side (received recipes, phase 2).
-revoke insert on public.notebook_entries from authenticated;
-revoke update on public.notebook_entries from authenticated;
-grant update (category_id, personal_note, quantity_overrides, last_opened_at) on public.notebook_entries to authenticated;
+revoke insert on popote.notebook_entries from authenticated;
+revoke update on popote.notebook_entries from authenticated;
+grant update (category_id, personal_note, quantity_overrides, last_opened_at) on popote.notebook_entries to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- save_recipe: create or update a recipe with its ingredients and steps, atomically.
@@ -207,7 +207,7 @@ grant update (category_id, personal_note, quantity_overrides, last_opened_at) on
 -- Ingredient and step ids are kept when present, so overrides stay attached.
 -- ---------------------------------------------------------------------------
 
-create function public.save_recipe(
+create function popote.save_recipe(
   p_recipe jsonb,
   p_ingredients jsonb,
   p_steps jsonb,
@@ -227,7 +227,7 @@ begin
   end if;
 
   if v_id is null then
-    insert into public.recipes (
+    insert into popote.recipes (
       author_id, title, description, servings, prep_minutes, cook_minutes, difficulty,
       photo_path, source_url, origin_label, origin_year, tags
     ) values (
@@ -246,7 +246,7 @@ begin
     )
     returning id into v_id;
   else
-    update public.recipes set
+    update popote.recipes set
       title = p_recipe ->> 'title',
       description = nullif(p_recipe ->> 'description', ''),
       servings = coalesce((p_recipe ->> 'servings')::smallint, servings),
@@ -266,13 +266,13 @@ begin
   end if;
 
   -- Ingredients: drop removed ones, upsert the rest in order.
-  delete from public.recipe_ingredients
+  delete from popote.recipe_ingredients
   where recipe_id = v_id
     and id not in (
       select (e ->> 'id')::uuid from jsonb_array_elements(p_ingredients) e where nullif(e ->> 'id', '') is not null
     );
 
-  insert into public.recipe_ingredients (id, recipe_id, position, quantity, unit, name, ingredient_key, aisle)
+  insert into popote.recipe_ingredients (id, recipe_id, position, quantity, unit, name, ingredient_key, aisle)
   select
     coalesce(nullif(e ->> 'id', '')::uuid, gen_random_uuid()),
     v_id,
@@ -291,16 +291,16 @@ begin
     ingredient_key = excluded.ingredient_key,
     aisle = excluded.aisle
   -- Never move an ingredient that belongs to another recipe.
-  where public.recipe_ingredients.recipe_id = v_id;
+  where popote.recipe_ingredients.recipe_id = v_id;
 
   -- Steps: same approach.
-  delete from public.recipe_steps
+  delete from popote.recipe_steps
   where recipe_id = v_id
     and id not in (
       select (e ->> 'id')::uuid from jsonb_array_elements(p_steps) e where nullif(e ->> 'id', '') is not null
     );
 
-  insert into public.recipe_steps (id, recipe_id, position, text, timer_seconds)
+  insert into popote.recipe_steps (id, recipe_id, position, text, timer_seconds)
   select
     coalesce(nullif(e ->> 'id', '')::uuid, gen_random_uuid()),
     v_id,
@@ -312,9 +312,9 @@ begin
     position = excluded.position,
     text = excluded.text,
     timer_seconds = excluded.timer_seconds
-  where public.recipe_steps.recipe_id = v_id;
+  where popote.recipe_steps.recipe_id = v_id;
 
-  update public.notebook_entries
+  update popote.notebook_entries
   set category_id = p_category_id
   where user_id = v_uid and recipe_id = v_id;
 
@@ -322,8 +322,8 @@ begin
 end;
 $$;
 
-revoke execute on function public.save_recipe(jsonb, jsonb, jsonb, uuid) from public, anon;
-grant execute on function public.save_recipe(jsonb, jsonb, jsonb, uuid) to authenticated;
+revoke execute on function popote.save_recipe(jsonb, jsonb, jsonb, uuid) from public, anon;
+grant execute on function popote.save_recipe(jsonb, jsonb, jsonb, uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Storage: recipe photos and avatars. Public read (share page and OG image need it,

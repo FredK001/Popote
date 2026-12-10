@@ -1,8 +1,9 @@
 import "server-only";
 import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { publicEnv } from "@/lib/env";
+import { DB_SCHEMA, type PopoteClient } from "@/lib/supabase/schema";
 import { categoryLabel } from "@/lib/categories";
 import { INGREDIENT_KEYS, INGREDIENTS } from "@/lib/recipes/ingredient-catalog";
 import type { Category } from "@/lib/recipes/types";
@@ -24,8 +25,9 @@ How to work:
 "Frigo vide": when the user asks what to cook with what they have, call popote_find_recipes_from_fridge with the items (from their words or a photo of their fridge). Suggest the best two or three results with their link, say what is missing, and whose notebook each comes from. Only propose a new recipe of your own if nothing fits, and offer to save it with popote_create_recipe.`;
 
 /** Supabase client acting as the connector's user: RLS applies exactly as in the app. */
-function userClient(token: string): SupabaseClient {
+function userClient(token: string): PopoteClient {
   return createClient(publicEnv.supabaseUrl(), publicEnv.supabaseAnonKey(), {
+    db: { schema: DB_SCHEMA },
     global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -34,9 +36,12 @@ function userClient(token: string): SupabaseClient {
 /** Verifies a Supabase access token (issued by the Supabase OAuth server) and returns its owner. */
 export async function verifyAccessToken(token: string | undefined): Promise<AuthInfo | undefined> {
   if (!token) return undefined;
-  const { data, error } = await userClient(token).auth.getClaims(token);
+  const client = userClient(token);
+  const { data, error } = await client.auth.getClaims(token);
   const claims = data?.claims as (Record<string, unknown> & { sub?: string; exp?: number }) | undefined;
   if (error || !claims?.sub) return undefined;
+  // Auth is shared with other apps: someone may reach Popote through the connector first.
+  await client.rpc("ensure_profile");
   return {
     token,
     clientId: typeof claims.client_id === "string" ? claims.client_id : "popote",
@@ -59,7 +64,7 @@ function auth(ctx: { http?: { authInfo?: AuthInfo } }): { token: string; userId:
   return info && typeof userId === "string" ? { token: info.token, userId } : null;
 }
 
-async function loadCategories(client: SupabaseClient): Promise<Category[]> {
+async function loadCategories(client: PopoteClient): Promise<Category[]> {
   const { data } = await client.from("categories").select("id, user_id, default_key, name, color_token, icon_key, position");
   return (data ?? []) as Category[];
 }
