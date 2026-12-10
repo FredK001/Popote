@@ -1,4 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["cdg1"]
+  "regions": ["cdg1"],
+  "redirects": [
+    { "source": "/:path*", "destination": "https://popote.kristof.works/:path*", "permanent": false }
+  ]
 }
