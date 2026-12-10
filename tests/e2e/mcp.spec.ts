@@ -11,7 +11,8 @@ test.describe("MCP connector", () => {
     const res = await request.get("/.well-known/oauth-protected-resource/mcp");
     const body = await res.json();
     expect(body.resource).toMatch(/\/mcp$/);
-    expect(body.authorization_servers[0]).toMatch(/\/auth\/v1$/);
+    // On the VPS the OAuth issuer is the Supabase API origin itself (Caddy maps it to /auth/v1).
+    expect(body.authorization_servers[0]).toBe(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin);
   });
 
   test("consent page without a request explains it expired", async ({ page }) => {
