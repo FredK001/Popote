@@ -53,6 +53,21 @@ export async function fetchImage(raw: string): Promise<Buffer> {
  * at every redirect), 8 s timeout, 2 MB max, HTML only.
  */
 export async function fetchPage(raw: string): Promise<{ url: string; html: string }> {
+  const { url, body } = await fetchText(raw, "text/html,application/xhtml+xml", /html/i);
+  return { url, html: body };
+}
+
+/** Same guard as fetchPage, for a public JSON API (YouTube Data API). */
+export async function fetchJson(raw: string): Promise<unknown> {
+  const { body } = await fetchText(raw, "application/json", /json/i);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new FetchPageError("not_html");
+  }
+}
+
+async function fetchText(raw: string, accept: string, type: RegExp): Promise<{ url: string; body: string }> {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -67,7 +82,7 @@ export async function fetchPage(raw: string): Promise<{ url: string; html: strin
       res = await fetch(url, {
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { "user-agent": "PopoteBot/1.0 (+recipe import)", accept: "text/html,application/xhtml+xml" },
+        headers: { "user-agent": "PopoteBot/1.0 (+recipe import)", accept },
       });
     } catch {
       throw new FetchPageError("unreachable");
@@ -78,7 +93,7 @@ export async function fetchPage(raw: string): Promise<{ url: string; html: strin
       continue;
     }
     if (!res.ok) throw new FetchPageError("unreachable");
-    if (!/html/i.test(res.headers.get("content-type") ?? "")) throw new FetchPageError("not_html");
+    if (!type.test(res.headers.get("content-type") ?? "")) throw new FetchPageError("not_html");
     if (Number(res.headers.get("content-length") ?? 0) > MAX_BYTES) throw new FetchPageError("too_large");
 
     const reader = res.body?.getReader();
@@ -95,7 +110,7 @@ export async function fetchPage(raw: string): Promise<{ url: string; html: strin
       }
       chunks.push(value);
     }
-    return { url: url.toString(), html: new TextDecoder().decode(Buffer.concat(chunks)) };
+    return { url: url.toString(), body: new TextDecoder().decode(Buffer.concat(chunks)) };
   }
   throw new FetchPageError("unreachable");
 }

@@ -7,7 +7,7 @@ import { getUserId } from "@/lib/auth";
 import { FetchPageError, fetchPage } from "@/lib/fetch-page";
 import { importRecipePhoto } from "@/lib/import-photo";
 import { recipeFromCaption } from "@/lib/recipes/caption";
-import { instagramCaption, instagramPostUrl } from "@/lib/recipes/instagram";
+import { readVideoPost, type VideoPost } from "@/lib/recipes/video-post";
 import { findRecipeNode, pageText, recipeFromJsonLd, recipeImageUrl } from "@/lib/recipes/jsonld";
 
 /** Error codes the add screen knows how to explain. */
@@ -17,8 +17,9 @@ export type DraftErrorCode =
   | "unreadable_not_a_recipe"
   | "link_no_recipe"
   | "link_unreachable"
-  | "instagram_no_recipe"
-  | "instagram_unreadable";
+  | "video_no_recipe"
+  | "video_unreadable"
+  | "youtube_unavailable";
 
 const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 3_000_000;
@@ -89,15 +90,14 @@ export async function POST(request: NextRequest) {
   // Link: structured data first, without AI.
   if (input.mode === "link") {
     if (!(await underRateLimit(userId, 20))) return fail("rate_limited", 429);
-    const instagram = instagramPostUrl(url ?? "");
+    const video = await readVideoPost(url ?? "");
+    if (video) return "error" in video ? fail(video.error) : videoDraft(userId, video.post);
     let page: { url: string; html: string };
     try {
-      page = await fetchPage(instagram ?? url ?? "");
+      page = await fetchPage(url ?? "");
     } catch (e) {
-      if (instagram) return fail("instagram_unreadable");
       return fail(e instanceof FetchPageError && e.reason === "not_html" ? "link_no_recipe" : "link_unreachable");
     }
-    if (instagram) return instagramDraft(userId, instagram, page);
     const node = findRecipeNode(page.html);
     const structured = node ? recipeFromJsonLd(node) : null;
     const imageUrl = recipeImageUrl(page.html, node, page.url);
@@ -132,26 +132,23 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * Instagram post or Reel: the recipe is in the caption (the video itself is not read).
- * Parsed without AI; the connected AI reads captions the parser cannot.
+ * Instagram, TikTok or YouTube video: the recipe is in its text (the video itself is
+ * not read). Parsed without AI; the connected AI reads texts the parser cannot.
  */
-async function instagramDraft(userId: string, sourceUrl: string, page: { url: string; html: string }) {
-  const post = instagramCaption(page.html);
-  // Login wall, private or deleted post.
-  if (!post) return fail("instagram_unreadable");
-  const imageUrl = recipeImageUrl(page.html, null, page.url);
+async function videoDraft(userId: string, post: VideoPost) {
+  const { sourceUrl, imageUrl } = post;
   const photo = () => (imageUrl ? importRecipePhoto(userId, imageUrl) : Promise.resolve(null));
 
   const parsed = recipeFromCaption(post.caption);
   if (parsed) return NextResponse.json({ draft: parsed, sourceUrl, photoPath: await photo(), usedAi: false });
 
   const provider = await getAiProvider(userId);
-  if (!provider) return fail("instagram_no_recipe");
+  if (!provider) return fail("video_no_recipe");
   try {
     const [draft, photoPath] = await Promise.all([draftRecipe(provider, { mode: "text", text: post.caption }), photo()]);
     return NextResponse.json({ draft, sourceUrl, photoPath, usedAi: true });
   } catch (e) {
-    if (e instanceof AiError && e.kind === "unreadable") return fail("instagram_no_recipe");
+    if (e instanceof AiError && e.kind === "unreadable") return fail("video_no_recipe");
     return aiFailure(e);
   }
 }
