@@ -1,0 +1,239 @@
+import type { DraftIngredient, RecipeDraft } from "@/lib/ai/schema";
+import { aisleFor } from "./ingredient-catalog";
+import { parseIngredientLine } from "./ingredient-line";
+import { guessIngredientKey } from "./ingredient-picto";
+import { guessCategory } from "./jsonld";
+
+/**
+ * Turns a social media caption (an Instagram Reel's text) into a recipe draft,
+ * without any AI. Captions have no fixed format: ingredients come one per line,
+ * as a bulleted list, or in one line after a heading ("La pâte : 320g de farine,
+ * 3 œufs"), and steps as a numbered list or as prose. Null when the caption holds
+ * no recipe (no ingredients or no steps): "recipe in the comments", "link in bio".
+ */
+export function recipeFromCaption(caption: string): RecipeDraft | null {
+  const lines = clean(caption)
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l && !/^[-–—_.•·*=~]+$/.test(l));
+  if (lines.length < 2) return null;
+
+  const title = titleFrom(lines[0]);
+  let servings: number | null = null;
+  let prep: number | null = null;
+  let cook: number | null = null;
+  const ingredients: DraftIngredient[] = [];
+  const prepNotes: string[] = [];
+  const steps: string[] = [];
+  const description: string[] = [];
+  let mode: "intro" | "ingredients" | "steps" = "intro";
+
+  const addIngredient = (raw: string) => {
+    const item = ingredientFrom(raw);
+    if (!item) return;
+    ingredients.push(item.ingredient);
+    if (item.note) prepNotes.push(item.note);
+  };
+  const addSteps = (text: string) => steps.push(...sentences(text));
+
+  for (const line of lines.slice(1)) {
+    const lineServings = servingsIn(line);
+    servings ??= lineServings;
+    if (lineServings != null && line.replace(BULLET, "").length <= 30) {
+      // "Pour 8 parts :" opens the ingredient list.
+      if (mode === "intro") mode = "ingredients";
+      continue;
+    }
+    const heading = line.match(/^([^:\d]{2,45}?)\s*:\s*(.*)$/);
+    const label = heading?.[1].replace(BULLET, "").trim().toLowerCase() ?? null;
+    const rest = heading?.[2].trim() ?? "";
+
+    if (label != null) {
+      const duration = minutesIn(rest);
+      if (/^(temps de )?(préparation|prépa|prep)$/.test(label) && duration != null && rest.length < 30) {
+        prep = duration;
+        continue;
+      }
+      if (/^(temps de )?(cuisson|repos)$/.test(label) && duration != null && rest.length < 40) {
+        if (label.endsWith("cuisson")) cook = duration;
+        continue;
+      }
+      if (STEP_HEADINGS.test(label)) {
+        mode = "steps";
+        if (rest) addSteps(rest);
+        continue;
+      }
+      if (INGREDIENT_HEADINGS.test(label) || mode !== "steps") {
+        // "Ingrédients :", or a part of the recipe ("La pâte à crêpes : 320g de farine, 3 œufs").
+        mode = "ingredients";
+        for (const item of rest ? splitItems(rest) : []) {
+          if (looksLikeIngredient(item)) addIngredient(item);
+          else addSteps(item);
+        }
+        continue;
+      }
+    }
+
+    const bulleted = BULLET.test(line);
+    const numbered = NUMBERED.test(line);
+    const text = line.replace(NUMBERED, "").replace(BULLET, "").trim();
+    if (!text) continue;
+
+    if (mode === "steps") addSteps(text);
+    else if (numbered && !looksLikeIngredient(text)) {
+      mode = "steps";
+      addSteps(text);
+    } else if (mode === "ingredients" || bulleted || numbered) {
+      if (looksLikeIngredient(text)) {
+        mode = "ingredients";
+        if (/,/.test(text) && !/\.$/.test(text) && startsWithQuantity(text)) splitItems(text).forEach(addIngredient);
+        else addIngredient(text);
+      } else if (mode === "ingredients") {
+        mode = "steps";
+        addSteps(text);
+      } else description.push(text);
+    } else description.push(text);
+  }
+
+  const allSteps = [...prepNotes, ...steps].filter(Boolean);
+  if (!title || ingredients.length < 2 || allSteps.length === 0) return null;
+
+  const low = <T,>(value: T | null) => ({ value, confidence: "low" as const, alternatives: [] as T[] });
+  const sure = <T,>(value: T | null) => ({ value, confidence: "high" as const, alternatives: [] as T[] });
+
+  return {
+    // The first line of a caption is often a hook rather than a title: to check.
+    title: low(title),
+    description: description.join(" ").slice(0, 500) || null,
+    servings: servings != null ? sure<number>(servings) : low<number>(null),
+    prep_minutes: sure<number>(prep),
+    cook_minutes: sure<number>(cook),
+    difficulty: sure<number>(null),
+    category_key: guessCategory(`${title} ${caption.match(/#\S+/g)?.join(" ") ?? ""}`),
+    tags: [],
+    origin_label: null,
+    ingredients: ingredients.slice(0, 80),
+    steps: allSteps.slice(0, 60).map((s) => ({ text: s.slice(0, 2000), timer_minutes: timerIn(s) })),
+    questions: [],
+    dish_photo_index: null,
+    problem: "none",
+  };
+}
+
+const BULLET = /^\s*(?:[-–—•·*\u25AA\u25AB\u25E6\u25CF\u25CB\u25BA\u25B6\u2713\u2714\u2192>+]|\.)\s*/;
+const NUMBERED = /^\s*(?:[ÉéEe]tape\s*)?\d{1,2}\s*(?:[.)]|[-–:]\s|\s(?=\p{Lu}))\s*/u;
+const STEP_HEADINGS = /^(?:la |les |le |l['’])?(?:préparation|prépa|étapes?|instructions?|recette|méthode|réalisation|déroulé|marche à suivre|assemblage|montage|dressage|cuisson|étapes de préparation|comment faire)$/;
+const INGREDIENT_HEADINGS = /^(?:les )?ingr[ée]dients?(?: pour .*)?$/;
+
+/** Hashtags, mentions, emoji (keycap digits keep their digit) and "link in bio" noise out. */
+function clean(caption: string): string {
+  return caption
+    .replace(/\r/g, "")
+    .replace(/[\uFE0F\u20E3\u200D]/g, "")
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/(^|\s)@[\w.]+/g, " ")
+    .replace(/[ \t]+$/gm, "");
+}
+
+function titleFrom(line: string): string | null {
+  let title = line.split(/\s[+|]\s|\s[-–—]\s(?=recette|la recette)/i)[0];
+  title = title.replace(/^(?:recette\s*(?:du jour)?\s*:?\s*)/i, "").replace(/[\s!.:,]+$/, "").trim();
+  return title.length >= 3 ? title.slice(0, 120) : null;
+}
+
+/** Splits "320g de farine, 3 œufs, 1cc de vanille (en poudre, bio)" on commas outside brackets. */
+function splitItems(text: string): string[] {
+  const items: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of text) {
+    if (ch === "(" || ch === "[") depth++;
+    if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    if ((ch === "," || ch === ";") && depth === 0) {
+      items.push(current);
+      current = "";
+    } else current += ch;
+  }
+  items.push(current);
+  // "sel, poivre" read as two items; a trailing "et 2 œufs" too.
+  return items.flatMap((i) => i.split(/\s+et\s+(?=\d)/)).map((i) => i.trim()).filter(Boolean);
+}
+
+const QUANTITY_START = /^(?:environ\s+|~\s*|±\s*)?(?:\d|[¼½¾⅓⅔]|une?\s|deux\s|trois\s|quatre\s|cinq\s|six\s|quelques\s|un peu\b|une pincée\b|une poignée\b)/i;
+const startsWithQuantity = (text: string) => QUANTITY_START.test(text);
+const BASICS = /^(?:sel|poivre|sel et poivre|sel, poivre|huile|beurre|sucre|farine|eau|herbes?|épices?)\b/i;
+
+function looksLikeIngredient(text: string): boolean {
+  const words = text.replace(/\([^)]*\)/g, "").split(/\s+/).filter(Boolean).length;
+  if (startsWithQuantity(text)) return words <= 12 && !/\.\s+\S/.test(text);
+  return (words <= 4 && !/[.!?]$/.test(text)) || BASICS.test(text);
+}
+
+const WORD_NUMBERS: Record<string, number> = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6 };
+
+function ingredientFrom(raw: string): { ingredient: DraftIngredient; note: string | null } | null {
+  let text = raw.replace(/^(?:environ|~|±)\s*/i, "").replace(/[.;]+$/, "").trim();
+  const word = text.match(/^(une?|deux|trois|quatre|cinq|six)\s+(?=\S)/i);
+  if (word && !/^une? (?:peu|pincée|poignée)\b/i.test(text)) text = `${WORD_NUMBERS[word[1].toLowerCase()]} ${text.slice(word[0].length)}`;
+
+  // A long bracket is a preparation hint ("(au four à 180°C pendant 10 min, puis mixées)"): it becomes a step.
+  let note: string | null = null;
+  const bracket = text.match(/\(([^)]{20,})\)/)?.[1].match(PREP_HINT) ? text.match(/\(([^)]{20,})\)/) : null;
+  if (bracket) {
+    text = text.replace(bracket[0], " ").replace(/\s+/g, " ").trim();
+  }
+  const parsed = parseIngredientLine(text);
+  const name = parsed.name.replace(/\s+/g, " ").trim();
+  if (!name || name.length > 120) return null;
+  if (bracket) note = `${capitalize(name)} : ${bracket[1].trim()}.`;
+
+  const key = guessIngredientKey(name);
+  const unsure = parsed.quantity == null && !BASICS.test(name) && name.split(" ").length > 4;
+  return {
+    ingredient: {
+      ...parsed,
+      name,
+      ingredient_key: key,
+      aisle: key ? aisleFor(key) : null,
+      confidence: unsure ? "low" : "high",
+      alternatives: [],
+    },
+    note,
+  };
+}
+
+/** Splits prose into one step per sentence, each starting with a capital letter. */
+function sentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+(?=\S)/)
+    .map((s) => s.trim())
+    .filter((s) => s.replace(/[.!?\s]/g, "").length > 2)
+    .map((s) => capitalize(/[.!?]$/.test(s) ? s : `${s}.`));
+}
+
+const PREP_HINT = /\d|four|mix|coup|hach|fond|cuit|cuis|chauff|torréf|grill|râp|épluch|éminc/i;
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "Pour 8 parts", "4 personnes", "(6 pers.)" → servings. */
+function servingsIn(line: string): number | null {
+  const m = line.match(/(?:pour\s+)?(\d{1,2})\s*(?:parts?|personnes?|pers\.?|portions?|gourmands?|convives?)\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= 50 ? n : null;
+}
+
+/** "20 min", "1h30", "1 h 15", "45 minutes" → minutes. */
+function minutesIn(text: string): number | null {
+  const m = text.match(/(\d{1,2})\s*h(?:eures?)?\s*(\d{1,2})?|(\d{1,3})\s*(?:min|minutes|mn)\b/i);
+  if (!m) return null;
+  const minutes = m[3] ? Number(m[3]) : Number(m[1]) * 60 + Number(m[2] ?? 0);
+  return minutes > 0 && minutes <= 2880 ? minutes : null;
+}
+
+/** A step that waits ("Enfourne 25 min", "30min au frigo") gets a timer. */
+function timerIn(step: string): number | null {
+  if (!/\b(?:four|enfourne|cuire|cuisson|cuis|laisse|repos|reposer|frigo|réfrigérateur|mijoter|mijote|congélateur|attends|patiente)\w*/i.test(step)) return null;
+  return minutesIn(step);
+}
