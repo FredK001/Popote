@@ -6,7 +6,7 @@ const SPRITE_URL = "/icons/sprite.svg";
 export const ICON_NAMES = [
   "carnet", "copains", "plus", "minus", "une", "user", "search", "clock", "level",
   "plate", "share", "back", "more", "timer", "check", "alert", "x", "camera", "mic",
-  "link", "pen", "cook", "addbook", "bell", "refresh", "lock", "fridge", "pot", "cart",
+  "link", "pen", "cook", "addbook", "bell", "refresh", "lock", "fridge", "pot", "cart", "heart",
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 

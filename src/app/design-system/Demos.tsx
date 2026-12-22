@@ -30,6 +30,9 @@ export function CategoriesDemo() {
           {s.categories[c.key]}
         </CategoryChip>
       ))}
+      <CategoryChip tone="tomate" icon="heart" active={active === "favorites"} onClick={() => setActive("favorites")}>
+        {t.notebook.favorites}
+      </CategoryChip>
       <AddCategoryChip label={s.categories.addCategory} />
     </div>
   );

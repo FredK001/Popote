@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
+import { summarizeCooks } from "./cooked";
 import type { Category, Ingredient, NotebookEntry, ProfileColor, Recipe, Step } from "./types";
 
 export type NotebookItem = {
@@ -14,6 +15,10 @@ export type NotebookItem = {
   senderName: string | null;
   lastOpenedAt: string | null;
   addedAt: string;
+  favorite: boolean;
+  /** The user's own "Je l'ai faite !" count, and the last one. */
+  cookCount: number;
+  lastCookedAt: string | null;
 };
 
 type EntryRow = {
@@ -21,6 +26,7 @@ type EntryRow = {
   category_id: string | null;
   last_opened_at: string | null;
   added_at: string;
+  favorite_at: string | null;
   sender: { first_name: string } | null;
   recipe: {
     id: string;
@@ -33,17 +39,22 @@ type EntryRow = {
   } | null;
 };
 
-/** The user's notebook, newest first. RLS limits it to their own entries. */
+/** The user's notebook, newest first, with their own cooks. RLS limits both to their own rows. */
 export async function getNotebook(): Promise<NotebookItem[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("notebook_entries")
-    .select(
-      "recipe_id, category_id, last_opened_at, added_at, sender:profiles!notebook_entries_received_from_fkey(first_name), recipe:recipes(id, title, photo_path, prep_minutes, cook_minutes, author_id, author:profiles!recipes_author_id_fkey(first_name))",
-    )
-    .order("added_at", { ascending: false })
-    .returns<EntryRow[]>();
+  const [{ data, error }, { data: cooks }] = await Promise.all([
+    supabase
+      .from("notebook_entries")
+      .select(
+        "recipe_id, category_id, last_opened_at, added_at, favorite_at, sender:profiles!notebook_entries_received_from_fkey(first_name), recipe:recipes(id, title, photo_path, prep_minutes, cook_minutes, author_id, author:profiles!recipes_author_id_fkey(first_name))",
+      )
+      .order("added_at", { ascending: false })
+      .returns<EntryRow[]>(),
+    // "cooks: read own": only the user's rows, whatever recipes their friends cooked.
+    supabase.from("cooks").select("recipe_id, created_at"),
+  ]);
   if (error) throw error;
+  const cooked = summarizeCooks(cooks ?? []);
 
   return (data ?? [])
     .filter((row) => row.recipe)
@@ -61,6 +72,9 @@ export async function getNotebook(): Promise<NotebookItem[]> {
         senderName: row.sender?.first_name ?? null,
         lastOpenedAt: row.last_opened_at,
         addedAt: row.added_at,
+        favorite: row.favorite_at != null,
+        cookCount: cooked.get(r.id)?.count ?? 0,
+        lastCookedAt: cooked.get(r.id)?.lastAt ?? null,
       };
     });
 }
@@ -83,7 +97,7 @@ export type RecipeSheet = {
   ingredients: Ingredient[];
   steps: Step[];
   author: { id: string; first_name: string; avatar_color: ProfileColor; avatar_url: string | null } | null;
-  entry: Pick<NotebookEntry, "category_id" | "personal_note" | "quantity_overrides" | "last_opened_at"> | null;
+  entry: Pick<NotebookEntry, "category_id" | "personal_note" | "quantity_overrides" | "last_opened_at" | "favorite_at"> | null;
 };
 
 /** A recipe with its ingredients, steps and the user's notebook entry. Null when not readable. */
@@ -99,7 +113,7 @@ export const getRecipeSheet = cache(async (recipeId: string, userId: string): Pr
       .maybeSingle(),
     supabase
       .from("notebook_entries")
-      .select("category_id, personal_note, quantity_overrides, last_opened_at")
+      .select("category_id, personal_note, quantity_overrides, last_opened_at, favorite_at")
       .eq("recipe_id", recipeId)
       .eq("user_id", userId)
       .maybeSingle(),
