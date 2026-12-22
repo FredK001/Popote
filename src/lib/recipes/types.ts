@@ -54,6 +54,7 @@ export type NotebookEntry = {
   quantity_overrides: Record<string, number>;
   added_at: string;
   last_opened_at: string | null;
+  favorite_at: string | null;
 };
 
 export type Category = {

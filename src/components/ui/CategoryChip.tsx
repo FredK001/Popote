@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes } from "react";
 import { cx } from "@/lib/cx";
-import { Icon, Picto, type PictoId } from "./Icon";
+import { Icon, Picto, type IconName, type PictoId } from "./Icon";
 
 /** Stored as categories.color_token. Custom categories pick from the same set. */
 export type CategoryTone = "encre" | "tomate" | "sauge" | "prune" | "laiton" | "abricot" | "bleu-nuit";
@@ -26,12 +26,11 @@ const base =
 
 type CategoryChipProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   tone: CategoryTone;
-  picto: PictoId;
   active?: boolean;
-};
+} & ({ picto: PictoId; icon?: never } | { icon: IconName; picto?: never });
 
 /** Tinted at rest, full colour (and slightly bigger) when active. */
-export function CategoryChip({ tone, picto, active = false, className, children, ...rest }: CategoryChipProps) {
+export function CategoryChip({ tone, picto, icon, active = false, className, children, ...rest }: CategoryChipProps) {
   return (
     <button
       type="button"
@@ -39,7 +38,7 @@ export function CategoryChip({ tone, picto, active = false, className, children,
       className={cx(base, active ? cx(tones[tone].active, "scale-[1.04]") : tones[tone].rest, className)}
       {...rest}
     >
-      <Picto id={picto} width={18} fillCurrent />
+      {picto ? <Picto id={picto} width={18} fillCurrent /> : <Icon name={icon!} size={18} />}
       {children}
     </button>
   );

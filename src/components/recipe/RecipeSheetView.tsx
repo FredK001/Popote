@@ -14,6 +14,7 @@ import { Seal } from "@/components/ui/Seal";
 import { Sheet } from "@/components/ui/Sheet";
 import { Toast } from "@/components/ui/Toast";
 import { cx } from "@/lib/cx";
+import { cookedLine, summarizeCooks } from "@/lib/recipes/cooked";
 import { formatDuration } from "@/lib/recipes/format";
 import { ingredientPicto } from "@/lib/recipes/ingredient-picto";
 import { formatNumber, formatQuantity, parseQuantity, scaleQuantity } from "@/lib/recipes/quantities";
@@ -26,6 +27,7 @@ import { promptInstall } from "@/lib/pwa";
 import { addRecipeToShoppingList, addToNotebook, setFeatured } from "@/app/(focus)/recette/social-actions";
 import { AddPhotoBanner } from "./AddPhotoBanner";
 import { CookedSection, type RecipeCook } from "./Cooked";
+import { FavoriteButton } from "./FavoriteButton";
 import { LineageStory } from "./Lineage";
 import { RecipePhoto } from "./RecipePhoto";
 import { ShareSheet } from "./ShareSheet";
@@ -115,6 +117,8 @@ export function RecipeSheetView({ sheet, userId, userName, category, lineage, on
   }
 
   const total = (recipe.prep_minutes ?? 0) + (recipe.cook_minutes ?? 0);
+  // "Faite 3 fois · la dernière il y a 2 mois": the user's own cooks only.
+  const myCooks = cookedLine(summarizeCooks(cooks.filter((c) => c.user_id === userId).map((c) => ({ recipe_id: recipe.id, created_at: c.created_at }))).get(recipe.id));
   const done = checked.size;
 
   return (
@@ -130,7 +134,16 @@ export function RecipeSheetView({ sheet, userId, userName, category, lineage, on
           >
             <Icon name="back" />
           </Link>
-          <IconButton icon="more" label={t.common.more} className="border-0" onClick={() => setMenuOpen(true)} />
+          <div className="flex gap-2">
+            {entry && (
+              <FavoriteButton
+                recipeId={recipe.id}
+                favorite={entry.favorite_at != null}
+                onError={() => setToast({ text: t.errors.generic, sticky: false })}
+              />
+            )}
+            <IconButton icon="more" label={t.common.more} className="border-0" onClick={() => setMenuOpen(true)} />
+          </div>
         </div>
       </div>
 
@@ -162,6 +175,12 @@ export function RecipeSheetView({ sheet, userId, userName, category, lineage, on
                 </>
               )}
             </span>
+          </p>
+        )}
+        {myCooks && (
+          <p className="mt-2 flex items-center gap-1.5 text-small text-encre-2">
+            <Icon name="check" size={16} />
+            {myCooks}
           </p>
         )}
         {variantSource && (

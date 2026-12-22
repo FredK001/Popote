@@ -10,6 +10,7 @@ import { Field } from "@/components/ui/Field";
 import { Icon, Picto } from "@/components/ui/Icon";
 import { Sheet } from "@/components/ui/Sheet";
 import { categoryLabel, categoryPicto } from "@/lib/categories";
+import { cookedLine, cookedLongAgo } from "@/lib/recipes/cooked";
 import { formatDuration } from "@/lib/recipes/format";
 import type { NotebookItem } from "@/lib/recipes/queries";
 import type { Category, ProfileColor } from "@/lib/recipes/types";
@@ -23,6 +24,8 @@ type Props = {
 };
 
 const ALL = "all";
+const FAVORITES = "favorites";
+const LONG_AGO = "long-ago";
 
 /** Search, recently opened, category chips and the recipe list. */
 export function NotebookView({ items, categories, userId }: Props) {
@@ -39,12 +42,25 @@ export function NotebookView({ items, categories, userId }: Props) {
     [items],
   );
 
+  const hasCooked = items.some((i) => i.cookCount > 0);
+
   const visible = useMemo(() => {
     const q = normalize(query);
-    return items.filter(
-      (i) => (active === ALL || i.categoryId === active) && (!q || normalize(i.title).includes(q)),
+    const pool = active === LONG_AGO ? cookedLongAgo(items) : items;
+    return pool.filter(
+      (i) =>
+        (active === ALL || active === LONG_AGO || (active === FAVORITES ? i.favorite : i.categoryId === active)) &&
+        (!q || normalize(i.title).includes(q)),
     );
   }, [items, active, query]);
+
+  const emptyText = query
+    ? t.notebook.noResult
+    : active === FAVORITES
+      ? t.notebook.noFavorite
+      : active === LONG_AGO
+        ? t.notebook.noLongAgo
+        : t.notebook.emptyCategory;
 
   return (
     <>
@@ -88,6 +104,14 @@ export function NotebookView({ items, categories, userId }: Props) {
         <CategoryChip tone="encre" picto="c-tout" active={active === ALL} onClick={() => setActive(ALL)}>
           {t.notebook.all}
         </CategoryChip>
+        <CategoryChip tone="tomate" icon="heart" active={active === FAVORITES} onClick={() => setActive(FAVORITES)}>
+          {t.notebook.favorites}
+        </CategoryChip>
+        {hasCooked && (
+          <CategoryChip tone="abricot" icon="clock" active={active === LONG_AGO} onClick={() => setActive(LONG_AGO)}>
+            {t.notebook.longAgo}
+          </CategoryChip>
+        )}
         {categories.map((c) => (
           <CategoryChip
             key={c.id}
@@ -110,7 +134,10 @@ export function NotebookView({ items, categories, userId }: Props) {
                 <RecipePhoto path={item.photoPath} alt="" sizes="64px" />
               </span>
               <span className="min-w-0">
-                <span className="block font-title text-h3 font-bold tracking-[-0.01em]">{item.title}</span>
+                <span className="flex items-center gap-1.5 font-title text-h3 font-bold tracking-[-0.01em]">
+                  {item.title}
+                  {item.favorite && <Icon name="heart" size={16} label={t.notebook.favoriteMark} className="flex-none fill-current text-tomate-dark" />}
+                </span>
                 <span className="mt-1 flex items-center gap-2.5 text-small text-encre-3">
                   <span>
                     {item.authorId === userId
@@ -118,6 +145,7 @@ export function NotebookView({ items, categories, userId }: Props) {
                       : (item.senderName ?? item.authorName) &&
                         format(t.recipe.from, { name: (item.senderName ?? item.authorName)! })}
                   </span>
+                  {active === LONG_AGO && <span>{cookedLine({ count: item.cookCount, lastAt: item.lastCookedAt })}</span>}
                   {item.totalMinutes && (
                     <span className="flex items-center gap-1">
                       <Icon name="clock" size={15} />
@@ -131,7 +159,7 @@ export function NotebookView({ items, categories, userId }: Props) {
         ))}
       </ul>
       {visible.length === 0 && (
-        <p className="px-gutter py-8 text-center text-encre-2">{query ? t.notebook.noResult : t.notebook.emptyCategory}</p>
+        <p className="px-gutter py-8 text-center text-encre-2">{emptyText}</p>
       )}
 
       <NewCategorySheet

@@ -122,6 +122,22 @@ export async function saveNote(recipeId: string, note: string): Promise<ActionRe
   return { ok: true };
 }
 
+/** The heart: puts the recipe in (or out of) the user's favourites. Personal. */
+export async function setFavorite(recipeId: string, favorite: boolean): Promise<ActionResult> {
+  const userId = await getUserId();
+  if (!userId || !uuid.safeParse(recipeId).success) return { error: t.errors.generic };
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("notebook_entries")
+    .update({ favorite_at: favorite ? new Date().toISOString() : null })
+    .eq("recipe_id", recipeId)
+    .eq("user_id", userId);
+  if (error) return { error: t.errors.generic };
+  revalidatePath("/carnet");
+  revalidatePath(`/recette/${recipeId}`);
+  return { ok: true };
+}
+
 const overridesSchema = z.record(z.uuid(), z.number().positive().max(100000));
 
 /** "Ma version": the user's own quantities, per ingredient id, for the base servings. */
