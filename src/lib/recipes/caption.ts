@@ -5,17 +5,21 @@ import { guessIngredientKey } from "./ingredient-picto";
 import { guessCategory } from "./jsonld";
 
 /**
- * Turns a social media caption (an Instagram Reel's text) into a recipe draft,
- * without any AI. Captions have no fixed format: ingredients come one per line,
- * as a bulleted list, or in one line after a heading ("La pâte : 320g de farine,
- * 3 œufs"), and steps as a numbered list or as prose. Null when the caption holds
- * no recipe (no ingredients or no steps): "recipe in the comments", "link in bio".
+ * Turns a social media caption (Instagram, TikTok, a YouTube description) into a
+ * recipe draft, without any AI. Captions have no fixed format: ingredients come one
+ * per line, as a bulleted list, in one line after a heading ("La pâte : 320g de
+ * farine, 3 œufs") or flattened without separators (TikTok: "250g de farine 3 oeufs
+ * 500 ml de lait"), and steps as a numbered list or as prose. Null when the caption
+ * holds no recipe (no ingredients or no steps): "recipe in the comments", "link in bio".
  */
 export function recipeFromCaption(caption: string): RecipeDraft | null {
-  const lines = clean(caption)
+  const all = unflatten(clean(caption))
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => l && !/^[-–—_.•·*=~]+$/.test(l));
+  // Skip a first line written in decorative letters ("ᑕᖇᕮ̂ᑭᕮS"): the title is the first readable one.
+  const start = all.findIndex((l) => (l.match(/\p{Script=Latin}/gu)?.length ?? 0) >= 3);
+  const lines = start < 0 ? [] : all.slice(start);
   if (lines.length < 2) return null;
 
   const title = titleFrom(lines[0]);
@@ -66,7 +70,7 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
       if (INGREDIENT_HEADINGS.test(label) || mode !== "steps") {
         // "Ingrédients :", or a part of the recipe ("La pâte à crêpes : 320g de farine, 3 œufs").
         mode = "ingredients";
-        for (const item of rest ? splitItems(rest) : []) {
+        for (const item of rest ? itemsOf(rest) : []) {
           if (looksLikeIngredient(item)) addIngredient(item);
           else addSteps(item);
         }
@@ -86,11 +90,14 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
     } else if (mode === "ingredients" || bulleted || numbered) {
       if (looksLikeIngredient(text)) {
         mode = "ingredients";
-        if (/,/.test(text) && !/\.$/.test(text) && startsWithQuantity(text)) splitItems(text).forEach(addIngredient);
+        if (startsWithQuantity(text) && !/\.$/.test(text)) itemsOf(text).forEach(addIngredient);
         else addIngredient(text);
-      } else if (mode === "ingredients") {
+      } else if (mode === "ingredients" && looksLikeStep(text)) {
         mode = "steps";
         addSteps(text);
+      } else if (mode === "ingredients") {
+        // "Demi poivron vert, jaune et rouge": still an ingredient, flagged to check.
+        addIngredient(text);
       } else description.push(text);
     } else description.push(text);
   }
@@ -121,15 +128,31 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
 }
 
 const BULLET = /^\s*(?:[-–—•·*\u25AA\u25AB\u25E6\u25CF\u25CB\u25BA\u25B6\u2713\u2714\u2192>+]|\.)\s*/;
-const NUMBERED = /^\s*(?:[ÉéEe]tape\s*)?\d{1,2}\s*(?:[.)]|[-–:]\s|\s(?=\p{Lu}))\s*/u;
+const NUMBERED = /^\s*(?:[ÉéEe]tape\s*)?\d{1,2}\s*(?:[.)]|[-–:]\s)\s*/u;
 const STEP_HEADINGS = /^(?:la |les |le |l['’])?(?:préparation|prépa|étapes?|instructions?|recette|méthode|réalisation|déroulé|marche à suivre|assemblage|montage|dressage|cuisson|étapes de préparation|comment faire)$/;
 const INGREDIENT_HEADINGS = /^(?:les )?ingr[ée]dients?(?: pour .*)?$/;
+
+/**
+ * Puts back the line breaks a flattened caption lost: before an inline heading
+ * ("… du monde Ingrédients : …"), a numbered step ("… réservez 2. Faites chauffer"),
+ * the start of the method ("… une pincée de sel Dans un bol, mélange…"), and in place
+ * of decorative bullet runs ("• • • •").
+ */
+function unflatten(text: string): string {
+  return text
+    .replace(/(?:[ \t]*[•·][ \t]*){2,}/g, "\n")
+    .replace(/([^\n])[ \t]+(?=(?:Ingr[ée]dients?|Préparation|Étapes|Instructions)\s*:)/g, "$1\n")
+    .replace(/([^\n\d])[ \t]+(?=\d{1,2}[.)][ \t]+\p{Lu})/gu, "$1\n")
+    .replace(/([^\n])[ \t]+(?=(?:Dans (?:un|une|le|la|les) |Préchauffe[rz]? |Commence[rz]? par |Pour réaliser ))/g, "$1\n");
+}
 
 /** Hashtags, mentions, emoji (keycap digits keep their digit) and "link in bio" noise out. */
 function clean(caption: string): string {
   return caption
     .replace(/\r/g, "")
-    .replace(/[\uFE0F\u20E3\u200D]/g, "")
+    // Keycap digits ("1️⃣ Fais cuire") number the steps.
+    .replace(/(\d)\uFE0F?\u20E3\s*/g, "$1. ")
+    .replace(/[\uFE0F\u20E3\u200D\u{1F3FB}-\u{1F3FF}]/gu, "")
     .replace(/\p{Extended_Pictographic}/gu, " ")
     .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, " ")
     .replace(/(^|\s)@[\w.]+/g, " ")
@@ -142,15 +165,33 @@ function titleFrom(line: string): string | null {
   return title.length >= 3 ? title.slice(0, 120) : null;
 }
 
+/**
+ * Items of an ingredient line: split on commas, or, when a flattened line has none
+ * ("250g de farine 3 oeufs 500 ml de lait 80g de beurre Sucre vanillé"), before
+ * each quantity and each capitalised word.
+ */
+function itemsOf(text: string): string[] {
+  if (/;|,(?!\d)|(?<!\d),/.test(text)) return splitItems(text);
+  const quantities = text.match(/(?:^|\s)\d+(?:[.,/]\d+)?\s?(?!fois\b)\p{L}/gu)?.length ?? 0;
+  if (quantities < 2 || text.length < 30) return [text];
+  return text
+    .split(/\s+(?=\d+(?:[.,/]\d+)?\s?(?!fois\b)\p{L})|(?<=\p{Ll})\s+(?=\p{Lu}\p{Ll})|\s+(?=une? (?:pincée|poignée|cuill))/u)
+    .map((i) => i.trim())
+    .filter(Boolean);
+}
+
 /** Splits "320g de farine, 3 œufs, 1cc de vanille (en poudre, bio)" on commas outside brackets. */
 function splitItems(text: string): string[] {
   const items: string[] = [];
   let depth = 0;
   let current = "";
-  for (const ch of text) {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (ch === "(" || ch === "[") depth++;
     if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
-    if ((ch === "," || ch === ";") && depth === 0) {
+    // Not a decimal comma ("1,5 L d'eau").
+    const decimal = ch === "," && /\d$/.test(current) && /^\d/.test(text.slice(i + 1));
+    if ((ch === "," || ch === ";") && depth === 0 && !decimal) {
       items.push(current);
       current = "";
     } else current += ch;
@@ -168,6 +209,13 @@ function looksLikeIngredient(text: string): boolean {
   const words = text.replace(/\([^)]*\)/g, "").split(/\s+/).filter(Boolean).length;
   if (startsWithQuantity(text)) return words <= 12 && !/\.\s+\S/.test(text);
   return (words <= 4 && !/[.!?]$/.test(text)) || BASICS.test(text);
+}
+
+const STEP_START = /^(?:dans |préchauffe|commence|mélange|fais |faites |faire |verse|ajoute|mets |mettre |cuire |cuis |fouette|bats |battre |laisse|coupe|épluche|pour réaliser|on |puis |enfourne)/i;
+
+/** In an ingredient list, a line that rather starts the method. */
+function looksLikeStep(text: string): boolean {
+  return /[.!]$/.test(text) || STEP_START.test(text) || text.split(/\s+/).length > 10;
 }
 
 const WORD_NUMBERS: Record<string, number> = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6 };
