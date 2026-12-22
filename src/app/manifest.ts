@@ -18,6 +18,8 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: THEME_COLOR,
     theme_color: THEME_COLOR,
     categories: ["food", "lifestyle"],
+    // Android: "Partager → Popote" from Instagram or a browser opens the link import.
+    share_target: { action: "/ajouter", method: "GET", params: { title: "title", text: "text", url: "url" } },
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

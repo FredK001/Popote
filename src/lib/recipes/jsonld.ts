@@ -44,7 +44,7 @@ const text = (v: Json | undefined): string | null => {
   return null;
 };
 
-function decodeEntities(s: string): string {
+export function decodeEntities(s: string): string {
   return s
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
@@ -52,6 +52,7 @@ function decodeEntities(s: string): string {
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)));
 }
 
@@ -103,6 +104,11 @@ const CATEGORY_WORDS: Array<[RegExp, RecipeDraft["category_key"]]> = [
   [/plat|main|dîner|diner/i, "mains"],
 ];
 
+/** Guesses the notebook category from a recipe's category, keywords or title. */
+export function guessCategory(text: string): RecipeDraft["category_key"] {
+  return CATEGORY_WORDS.find(([re]) => re.test(text))?.[1] ?? null;
+}
+
 const high = <T,>(value: T | null) => ({ value, confidence: "high" as const, alternatives: [] as T[] });
 
 /** Turns a schema.org Recipe into a draft, without any AI. Null when unusable. */
@@ -127,7 +133,7 @@ export function recipeFromJsonLd(node: JsonObject): RecipeDraft | null {
     prep_minutes: high(prep ?? (total && !cook ? total : null)),
     cook_minutes: high(cook),
     difficulty: { value: null, confidence: "high", alternatives: [] },
-    category_key: CATEGORY_WORDS.find(([re]) => re.test(categoryText))?.[1] ?? null,
+    category_key: guessCategory(categoryText),
     tags: [],
     origin_label: null,
     ingredients: ingredientLines.slice(0, 80).map((line) => {

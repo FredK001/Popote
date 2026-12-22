@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import type { DraftErrorCode } from "@/app/api/ajouter/brouillon/route";
 import { saveRecipe } from "@/app/(focus)/recette/actions";
 import { uploadImage } from "@/components/notebook/PhotoUpload";
@@ -33,7 +33,13 @@ type Screen =
   | { name: "edit" }
   | { name: "error"; way: Way; code: DraftErrorCode };
 
-type Props = { userId: string; categories: Category[]; hasAi: boolean };
+type Props = {
+  userId: string;
+  categories: Category[];
+  hasAi: boolean;
+  /** Link shared from another app (share target): imported as soon as the screen opens. */
+  sharedUrl?: string | null;
+};
 
 const WAYS: Array<{ way: Way; icon: IconName; title: string; hint: string; tone: string; iconTone: string; needsAi: boolean }> = [
   { way: "photos", icon: "camera", title: a.photo, hint: a.photoHint, tone: "bg-tomate", iconTone: "text-tomate", needsAi: true },
@@ -46,12 +52,12 @@ const WAYS: Array<{ way: Way; icon: IconName; title: string; hint: string; tone:
  * "Ajouter une recette": four ways in (photos, voice, link, free text), the pot while
  * the AI works, then the draft to check. Without AI: link import and manual entry.
  */
-export function AddRecipeFlow({ userId, categories, hasAi }: Props) {
-  const [screen, setScreen] = useState<Screen>({ name: "choose" });
+export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: Props) {
+  const [screen, setScreen] = useState<Screen>(sharedUrl ? { name: "loading", way: "link" } : { name: "choose" });
   const [inviteOpen, setInviteOpen] = useState(false);
   const [photos, setPhotos] = useState<Blob[]>([]);
   const [text, setText] = useState("");
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(sharedUrl ?? "");
   const [draft, setDraft] = useState<RecipeDraft | null>(null);
   const [answers, setAnswers] = useState<string[]>([]);
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
@@ -102,6 +108,15 @@ export function AddRecipeFlow({ userId, categories, hasAi }: Props) {
     if (body.photoPath) setImportedPhoto(body.photoPath);
     setScreen({ name: "review", way });
   }
+
+  // Shared link: start the import once (effects run twice in development).
+  const sharedStarted = useRef(false);
+  useEffect(() => {
+    if (!sharedUrl || sharedStarted.current) return;
+    sharedStarted.current = true;
+    void request("link");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the shared link
+  }, [sharedUrl]);
 
   function start(way: Way) {
     setSaveError(null);
@@ -444,6 +459,7 @@ function TextArea({ label, value, onChange, placeholder, rows = 6 }: { label: st
 }
 
 const SETTINGS_ERRORS: DraftErrorCode[] = ["not_connected", "auth_expired", "cap_reached"];
+const LINK_ERRORS: DraftErrorCode[] = ["link_unreachable", "link_no_recipe", "instagram_no_recipe", "instagram_unreadable"];
 
 /** Says what happened and how to succeed next time. Never a dead end. */
 function AddError({ code, onRetry, onOtherWay }: { code: DraftErrorCode; onRetry: () => void; onOtherWay: () => void }) {
@@ -453,7 +469,7 @@ function AddError({ code, onRetry, onOtherWay }: { code: DraftErrorCode; onRetry
   return (
     <div className="px-gutter pb-10 text-center">
       <span className="mx-auto mt-8 flex size-24 items-center justify-center rounded-pill bg-alerte-soft text-alerte">
-        <Icon name={code === "link_unreachable" || code === "link_no_recipe" ? "link" : "camera"} size={44} />
+        <Icon name={LINK_ERRORS.includes(code) ? "link" : "camera"} size={44} />
       </span>
       <h1 className="mt-5 font-title text-h1" role="alert">
         {copy.title}
