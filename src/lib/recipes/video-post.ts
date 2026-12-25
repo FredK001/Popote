@@ -1,12 +1,12 @@
 import "server-only";
 import { fetchJson, fetchPage } from "@/lib/fetch-page";
-import { instagramCaption, instagramPostUrl } from "./instagram";
+import { instagramCaption, instagramPostUrl, isInstagramPhotoPost } from "./instagram";
 import { recipeImageUrl } from "./jsonld";
 import { tiktokCanonical, tiktokCaption, tiktokVideoUrl } from "./tiktok";
 import { youtubeApiUrl, youtubeCaption, youtubeUrl, youtubeVideoId } from "./youtube";
 
 /** A video's text, where creators write the recipe. The video itself is never downloaded. */
-export type VideoPost = { caption: string; author: string | null; imageUrl: string | null; sourceUrl: string };
+export type VideoPost = { caption: string; author: string | null; imageUrl: string | null; sourceUrl: string; /** Instagram photo or carousel, not a video. */ isPhotoPost?: boolean };
 
 export type VideoResult =
   | { post: VideoPost }
@@ -25,7 +25,7 @@ export async function readVideoPost(raw: string): Promise<VideoResult | null> {
     try {
       const page = await fetchPage(instagram);
       const post = instagramCaption(page.html);
-      return post ? { post: { ...post, imageUrl: recipeImageUrl(page.html, null, page.url), sourceUrl: instagram } } : { error: "video_unreadable" };
+      return post ? { post: { ...post, imageUrl: recipeImageUrl(page.html, null, page.url), sourceUrl: instagram, isPhotoPost: isInstagramPhotoPost(page.html, instagram) } } : { error: "video_unreadable" };
     } catch {
       return { error: "video_unreadable" };
     }

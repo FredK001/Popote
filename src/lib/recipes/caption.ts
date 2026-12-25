@@ -41,6 +41,17 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   const addSteps = (text: string) => steps.push(...sentences(text));
 
   for (const line of lines.slice(1)) {
+    if (LINK_IN_BIO.test(line) && !/\d/.test(line)) continue;
+    const dotted = dottedIngredients(line);
+    if (dotted) {
+      mode = "ingredients";
+      dotted.forEach(addIngredient);
+      continue;
+    }
+    if (mode !== "intro" && isCookingLine(line)) {
+      steps.push(...cookingSteps(line));
+      continue;
+    }
     const lineServings = servingsIn(line);
     servings ??= lineServings;
     if (lineServings != null && line.replace(BULLET, "").length <= 30) {
@@ -127,6 +138,37 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   };
 }
 
+const LINK_IN_BIO = /\b(?:lien|link) (?:est )?(?:dans|en|in) (?:la |ma |ta |notre |my )?bio\b/i;
+
+/**
+ * Ingredients on one line, separated by middle dots ("30 g de beurre · 1 jaune d'œuf ·
+ * 30 g de chocolat (+ 1 boule de glace)"). Null for anything else, such as cooking
+ * settings ("Air Fry · 200 °C · 6 min").
+ */
+function dottedIngredients(line: string): string[] | null {
+  const items = line.replace(BULLET, "").split(/\s+[·•]\s+/).map((i) => i.trim()).filter(Boolean);
+  if (items.length < 3 || TEMPERATURE.test(line)) return null;
+  if (items.filter(startsWithQuantity).length < 2 || !items.every(looksLikeIngredient)) return null;
+  // "(+ 1 boule de glace vanille)" is one more ingredient.
+  return items.flatMap((i) => {
+    const extra = i.match(/^(.*\S)\s*\(\+\s*([^)]+)\)$/);
+    return extra ? [extra[1], extra[2].trim()] : [i];
+  });
+}
+
+const TEMPERATURE = /\d\s*°/;
+
+/** "Cuisson : Bake · 180 °C · 8 min": a temperature and a time, not an ingredient with a hint in brackets. */
+function isCookingLine(line: string): boolean {
+  const text = line.replace(/\([^)]*\)/g, "").replace(NUMBERED, "").replace(BULLET, "");
+  return /[·•]/.test(text) && TEMPERATURE.test(text) && minutesIn(text) != null && !startsWithQuantity(text);
+}
+
+/** One step per phase: "Beurre fondu : … 2 min, puis cuisson : … 8 min". */
+function cookingSteps(line: string): string[] {
+  return line.replace(NUMBERED, "").replace(BULLET, "").split(/,?\s+puis\s+(?=[^:,]{2,40}:)/i).flatMap(sentences);
+}
+
 const BULLET = /^\s*(?:[-–—•·*\u25AA\u25AB\u25E6\u25CF\u25CB\u25BA\u25B6\u2713\u2714\u2192>+]|\.)\s*/;
 const NUMBERED = /^\s*(?:[ÉéEe]tape\s*)?\d{1,2}\s*(?:[.)]|[-–:]\s)\s*/u;
 const STEP_HEADINGS = /^(?:la |les |le |l['’])?(?:préparation|prépa|étapes?|instructions?|recette|méthode|réalisation|déroulé|marche à suivre|assemblage|montage|dressage|cuisson|étapes de préparation|comment faire)$/;
@@ -161,6 +203,8 @@ function clean(caption: string): string {
 
 function titleFrom(line: string): string | null {
   let title = line.split(/\s[+|]\s|\s[-–—]\s(?=recette|la recette)/i)[0];
+  // "Dessert express : 8 min à 180°C Un cookie fondant": the settings and what follows are not the name.
+  title = title.replace(/\s*:\s*\d{1,3}\s*(?:min|minutes|mn)\b.*$/i, "");
   title = title.replace(/^(?:recette\s*(?:du jour)?\s*:?\s*)/i, "").replace(/[\s!.:,]+$/, "").trim();
   return title.length >= 3 ? title.slice(0, 120) : null;
 }
@@ -282,6 +326,6 @@ function minutesIn(text: string): number | null {
 
 /** A step that waits ("Enfourne 25 min", "30min au frigo") gets a timer. */
 function timerIn(step: string): number | null {
-  if (!/\b(?:four|enfourne|cuire|cuisson|cuis|laisse|repos|reposer|frigo|réfrigérateur|mijoter|mijote|congélateur|attends|patiente)\w*/i.test(step)) return null;
+  if (!TEMPERATURE.test(step) && !/\b(?:four|enfourne|cuire|cuisson|cuis|laisse|repos|reposer|frigo|réfrigérateur|mijoter|mijote|congélateur|attends|patiente)\w*/i.test(step)) return null;
   return minutesIn(step);
 }

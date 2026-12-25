@@ -459,7 +459,7 @@ function TextArea({ label, value, onChange, placeholder, rows = 6 }: { label: st
 }
 
 const SETTINGS_ERRORS: DraftErrorCode[] = ["not_connected", "auth_expired", "cap_reached"];
-const LINK_ERRORS: DraftErrorCode[] = ["link_unreachable", "link_no_recipe", "video_no_recipe", "video_unreadable", "youtube_unavailable"];
+const LINK_ERRORS: DraftErrorCode[] = ["link_unreachable", "link_no_recipe", "video_no_recipe", "photos_no_recipe", "video_unreadable", "youtube_unavailable"];
 
 /** Says what happened and how to succeed next time. Never a dead end. */
 function AddError({ code, onRetry, onOtherWay }: { code: DraftErrorCode; onRetry: () => void; onOtherWay: () => void }) {
