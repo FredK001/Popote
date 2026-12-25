@@ -29,6 +29,16 @@ function metaContent(html: string, property: string): string | null {
   return content == null ? null : decodeEntities(content);
 }
 
+/**
+ * True when the post is a photo or a carousel rather than a video: its recipe, if any, may be
+ * written in the pictures. Read from the page's embedded data (media_type 1 = photo,
+ * 8 = carousel, 2 = video), only for this post: the page also lists others by the same author.
+ */
+export function isInstagramPhotoPost(html: string, postUrl: string): boolean {
+  const code = postUrl.match(/\/([\w-]+)\/$/)?.[1];
+  return code != null && new RegExp(`"code":"${code}"[^{}]{0,300}?"media_type":[18]\\b`).test(html);
+}
+
 export type InstagramPost = { caption: string; author: string | null };
 
 /**

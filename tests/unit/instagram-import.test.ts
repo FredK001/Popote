@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { recipeFromCaption } from "@/lib/recipes/caption";
-import { instagramCaption, instagramPostUrl } from "@/lib/recipes/instagram";
+import { instagramCaption, instagramPostUrl, isInstagramPhotoPost } from "@/lib/recipes/instagram";
 import { sharedLink } from "@/lib/recipes/shared-link";
 import manifest from "@/app/manifest";
 
@@ -46,6 +46,24 @@ describe("instagramPostUrl", () => {
       expect(instagramPostUrl(raw)).toBeNull();
     },
   );
+});
+
+describe("isInstagramPhotoPost", () => {
+  const url = "https://www.instagram.com/p/Cabc123xyz/";
+  const media = (code: string, type: number) => `{"pk":"1","code":"${code}","taken_at":1797058800,"media_type":${type},"product_type":"x"}`;
+
+  it.each([
+    ["carousel", 8, true],
+    ["photo", 1, true],
+    ["video", 2, false],
+  ])("%s", (_, type, expected) => {
+    expect(isInstagramPhotoPost(media("Cabc123xyz", type), url)).toBe(expected);
+  });
+
+  it("ignores the author's other posts and pages without data", () => {
+    expect(isInstagramPhotoPost(`[${media("Cabc123xyz", 2)},${media("Cother12345", 8)}]`, url)).toBe(false);
+    expect(isInstagramPhotoPost("<html></html>", url)).toBe(false);
+  });
 });
 
 describe("instagramCaption", () => {
@@ -178,5 +196,46 @@ describe("share target", () => {
     [{}, null],
   ])("%o", (params, expected) => {
     expect(sharedLink(params)).toBe(expected);
+  });
+});
+
+describe("recipeFromCaption, ingredients separated by middle dots", () => {
+  // A real public Reel caption (December 2026), app name removed.
+  const COOKIE = `Dessert express à l'airfryer : 8 min à 180°C 🍪 Un cookie fondant au cœur coulant
+
+👉 Retrouve cette recette en entier (ingrédients, étapes, mode et cuisson) dans l'app, lien dans la bio.
+
+🍪 30 g de beurre · 30 g de sucre roux · 1 jaune d'œuf · 45 g de farine · 1 pincée de sel · 30 g de pépites de chocolat (+ 1 boule de glace vanille)
+🔥 Beurre fondu : Bake · 150 °C · 2 min, puis cuisson : Bake · 180 °C · 8 min dans un ramequin
+
+#airfryer #dessertexpress #cookie`;
+
+  it("reads the ingredients and one step per cooking phase", () => {
+    const draft = recipeFromCaption(COOKIE)!;
+    expect(draft.title.value).toBe("Dessert express à l'airfryer");
+    expect(draft.ingredients.map((i) => [i.quantity, i.unit, i.name])).toEqual([
+      [30, "g", "beurre"],
+      [30, "g", "sucre roux"],
+      [1, null, "jaune d'œuf"],
+      [45, "g", "farine"],
+      [1, "pincée", "sel"],
+      [30, "g", "pépites de chocolat"],
+      [1, null, "boule de glace vanille"],
+    ]);
+    expect(draft.steps).toEqual([
+      { text: "Beurre fondu : Bake · 150 °C · 2 min.", timer_minutes: 2 },
+      { text: "Cuisson : Bake · 180 °C · 8 min dans un ramequin.", timer_minutes: 8 },
+    ]);
+    expect(draft.description).toBeNull();
+    expect(draft.category_key).toBe("desserts");
+  });
+
+  it("does not take a list of cooking times for a recipe", () => {
+    const guide = `Le guide des cuissons airfryer à enregistrer 📌 tout est dans le carrousel 👉
+🥩 Steak 2 cm : Air Fry 200 °C · 6 à 10 min
+🍗 Pilons : Air Fry 190 °C · 22 à 28 min
+🍟 Frites maison : Air Fry 200 °C · 18 à 25 min
+Ces temps changent selon ton airfryer.`;
+    expect(recipeFromCaption(guide)).toBeNull();
   });
 });

@@ -18,6 +18,7 @@ export type DraftErrorCode =
   | "link_no_recipe"
   | "link_unreachable"
   | "video_no_recipe"
+  | "photos_no_recipe"
   | "video_unreadable"
   | "youtube_unavailable";
 
@@ -137,18 +138,19 @@ export async function POST(request: NextRequest) {
  */
 async function videoDraft(userId: string, post: VideoPost) {
   const { sourceUrl, imageUrl } = post;
+  const noRecipe = post.isPhotoPost ? "photos_no_recipe" : "video_no_recipe";
   const photo = () => (imageUrl ? importRecipePhoto(userId, imageUrl) : Promise.resolve(null));
 
   const parsed = recipeFromCaption(post.caption);
   if (parsed) return NextResponse.json({ draft: parsed, sourceUrl, photoPath: await photo(), usedAi: false });
 
   const provider = await getAiProvider(userId);
-  if (!provider) return fail("video_no_recipe");
+  if (!provider) return fail(noRecipe);
   try {
     const [draft, photoPath] = await Promise.all([draftRecipe(provider, { mode: "text", text: post.caption }), photo()]);
     return NextResponse.json({ draft, sourceUrl, photoPath, usedAi: true });
   } catch (e) {
-    if (e instanceof AiError && e.kind === "unreadable") return fail("video_no_recipe");
+    if (e instanceof AiError && e.kind === "unreadable") return fail(noRecipe);
     return aiFailure(e);
   }
 }
