@@ -38,16 +38,19 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
     ingredients.push(item.ingredient);
     if (item.note) prepNotes.push(item.note);
   };
-  const addSteps = (text: string) => steps.push(...sentences(text));
+  const addSteps = (text: string) => steps.push(...sentences(text).filter((s) => !CALL_TO_ACTION.test(s) && !PROMO.test(s)));
+  // "Cuisson : 170 °C pendant 25 min" written before the method still comes last.
+  const cookingLast: string[] = [];
 
   for (const line of lines.slice(1)) {
-    if (LINK_IN_BIO.test(line) && !/\d/.test(line)) continue;
+    if ((LINK_IN_BIO.test(line) || CALL_TO_ACTION.test(line.replace(BULLET, ""))) && !/\d/.test(line)) continue;
     if (POINTER.test(line) && !/\d/.test(line)) {
       // "Retrouvez la recette sur notre profil : Gratin de courgette": the dish's real name.
       const named = line.match(/\s:\s+(\p{L}[^:]{2,80})$/u);
       if (named) title = titleFrom(named[1]) ?? title;
       continue;
     }
+    if (PROMO.test(line)) continue;
     const dotted = dottedIngredients(line);
     if (dotted) {
       mode = "ingredients";
@@ -65,6 +68,11 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
       if (mode === "intro") mode = "ingredients";
       continue;
     }
+    // "Ingrédients pour 10 truffes :", with or without the colon.
+    if (/^ingr[ée]dients?(?:\s+pour\s[^:]{1,40})?\s*:?$/i.test(line.replace(BULLET, ""))) {
+      mode = "ingredients";
+      continue;
+    }
     const heading = line.match(/^([^:\d]{2,45}?)\s*:\s*(.*)$/);
     const label = heading?.[1].replace(BULLET, "").trim().toLowerCase() ?? null;
     const rest = heading?.[2].trim() ?? "";
@@ -76,7 +84,16 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
         continue;
       }
       if (/^(temps de )?(cuisson|repos)$/.test(label) && duration != null && rest.length < 40) {
-        if (label.endsWith("cuisson")) cook = duration;
+        if (label.endsWith("cuisson")) {
+          cook = duration;
+          // The temperature has no field of its own: it is kept as a step.
+          if (TEMPERATURE.test(rest)) (steps.length > 0 ? steps : cookingLast).push(...sentences(`Cuisson : ${rest}`));
+        }
+        continue;
+      }
+      if (label === "cuisson" && /^\d{2,3}\s*°/.test(rest)) {
+        (steps.length > 0 ? steps : cookingLast).push(...sentences(`Cuisson : ${rest}`));
+        cook ??= minutesIn(rest);
         continue;
       }
       if (STEP_HEADINGS.test(label)) {
@@ -126,8 +143,12 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   // The only method given is in the introduction: "… et on enfourne pendant 45 minutes à 180°C".
   if (steps.length === 0 && baking) addSteps(baking[0]);
 
-  const allSteps = [...prepNotes, ...steps].filter(Boolean);
+  const allSteps = [...prepNotes, ...steps, ...cookingLast].filter(Boolean);
+  // Not announced as such: added up from the steps, to check.
+  const cookFromSteps = cook == null ? steps.reduce((sum, s) => sum + (bakingMinutes(s) ?? 0), 0) : 0;
   if (!title || ingredients.length < 2 || allSteps.length === 0) return null;
+  // A list without a single quantity is something else: a contest, a menu, a shop's selection.
+  if (ingredients.every((i) => i.quantity == null)) return null;
 
   const low = <T,>(value: T | null) => ({ value, confidence: "low" as const, alternatives: [] as T[] });
   const sure = <T,>(value: T | null) => ({ value, confidence: "high" as const, alternatives: [] as T[] });
@@ -138,7 +159,7 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
     description: description.join(" ").slice(0, 500) || null,
     servings: servings != null ? sure<number>(servings) : low<number>(null),
     prep_minutes: sure<number>(prep),
-    cook_minutes: sure<number>(cook),
+    cook_minutes: cookFromSteps > 0 ? low<number>(cookFromSteps) : sure<number>(cook),
     difficulty: sure<number>(null),
     category_key: guessCategory(`${title} ${caption.match(/#\S+/g)?.join(" ") ?? ""}`),
     tags: [],
@@ -152,9 +173,14 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
 }
 
 /** "Retrouvez la recette sur notre profil": says where the recipe is, not how to make it. */
-const POINTER = /\b(?:retrouve[rz]?|découvre[rz]?)\b.*\brecette\b.*\b(?:profil|bio|app|application|appli|site|compte|blog)\b/i;
+const POINTER = /\b(?:retrouve[rz]?|découvre[rz]?)\b.*\brecette\b.*\b(?:profil|bio|app|application|appli|site|compte|blog)\b|\brecette (?:complète )?(?:est )?(?:dispo(?:nible)?\b|(?:sur|dans) (?:le|la|notre|mon|ma|l['’])\s?(?:profil|bio|app|site|compte|blog))/i;
+/** Prices, e-books and paid partnerships. */
+const PROMO = /€|\be-?book\b|^collaboration commerciale|^\d+ recettes\b/i;
 const PREP_TIME = /\d{1,3}\s*(?:min|minutes|mn)\s+(?:de préparation|pour (?:(?:le|la|les) )?préparer)/i;
 const BAKING = /\b(?:on enfourne|enfourne[rz]?)\b[^.!?\n]*?\d{1,3}\s*(?:min|minutes|mn)\b(?:\s+à\s+\d{2,3}\s*°\s*C?)?/i;
+
+/** "Enregistre la recette pour la refaire !", "Abonne-toi": for the audience, not for the cook. */
+const CALL_TO_ACTION = /^(?:enregistre[rz]?|sauvegarde[rz]?|abonne[- ]|abonnez|likez?\b|suis[- ]moi|suivez[- ]|partagez?\s+(?:à|avec|cette|la recette|ce)\s|(?:dis|dites)[- ](?:moi|nous)|identifiez?\s|commentez?\s|bon app[ée]tit)/i;
 
 const LINK_IN_BIO = /\b(?:lien|link) (?:est )?(?:dans|en|in) (?:la |ma |ta |notre |my )?bio\b/i;
 
@@ -214,7 +240,7 @@ function clean(caption: string): string {
     .replace(/(\d)\uFE0F?\u20E3\s*/g, "$1. ")
     .replace(/[\uFE0F\u20E3\u200D\u{1F3FB}-\u{1F3FF}]/gu, "")
     .replace(/\p{Extended_Pictographic}/gu, " ")
-    .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/(^|\s)#+[\p{L}\p{N}_]+/gu, " ")
     .replace(/(^|\s)@[\w.]+/g, " ")
     .replace(/[ \t]+$/gm, "");
 }
@@ -340,6 +366,14 @@ function minutesIn(text: string): number | null {
   if (!m) return null;
   const minutes = m[3] ? Number(m[3]) : Number(m[1]) * 60 + Number(m[2] ?? 0);
   return minutes > 0 && minutes <= 2880 ? minutes : null;
+}
+
+/** Oven or airfryer time of a step, leaving out resting and preheating. */
+function bakingMinutes(step: string): number | null {
+  const baking = step.match(BAKING)?.[0];
+  if (baking) return minutesIn(baking);
+  if (/repos|frigo|réfrig|congél|préchauff/i.test(step)) return null;
+  return TEMPERATURE.test(step) || /\b(?:au four|air ?fryer|air fry)\b/i.test(step) ? minutesIn(step) : null;
 }
 
 /** A step that waits ("Enfourne 25 min", "30min au frigo") gets a timer. */

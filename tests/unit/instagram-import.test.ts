@@ -226,6 +226,7 @@ describe("recipeFromCaption, ingredients separated by middle dots", () => {
       { text: "Beurre fondu : Bake · 150 °C · 2 min.", timer_minutes: 2 },
       { text: "Cuisson : Bake · 180 °C · 8 min dans un ramequin.", timer_minutes: 8 },
     ]);
+    expect(draft.cook_minutes).toMatchObject({ value: 10, confidence: "low" });
     expect(draft.description).toBeNull();
     expect(draft.category_key).toBe("desserts");
   });
@@ -262,5 +263,59 @@ Retrouvez la recette sur notre profil : Gratin de courgette, jambon & fromage �
 
   it("is no recipe when the pointer line is the only method", () => {
     expect(recipeFromCaption(GRATIN.replace(/À peine.*\n/, ""))).toBeNull();
+  });
+});
+
+describe("recipeFromCaption, cooking line", () => {
+  // A real public Reel caption (2026).
+  const YAOURT = `🍰 GÂTEAU AU YAOURT AU AIRFRYER 🤤
+
+🥣 Ingrédients :
+
+* 1 yaourt (garde le pot pour mesurer)
+* 1 pot de sucre
+* 3 pots de farine
+* 3 œufs
+
+👩‍🍳 Préparation :
+Mélange tous les ingrédients et verse dans un moule adapté au Airfryer.
+
+🔥 Cuisson : 170 °C pendant 25 min en mode Bake.
+
+📌 Enregistre la recette pour la refaire ! ❤️`;
+  const COOKING = { text: "Cuisson : 170 °C pendant 25 min en mode Bake.", timer_minutes: 25 };
+
+  it("keeps the temperature as a step and drops calls to action", () => {
+    const draft = recipeFromCaption(YAOURT)!;
+    expect(draft.cook_minutes).toMatchObject({ value: 25, confidence: "high" });
+    expect(draft.steps).toEqual([{ text: "Mélange tous les ingrédients et verse dans un moule adapté au Airfryer.", timer_minutes: null }, COOKING]);
+  });
+
+  it("puts it last when written before the method", () => {
+    const moved = YAOURT.replace(/🔥.*\n/, "").replace("🥣", "🔥 Cuisson : 170 °C pendant 25 min en mode Bake.\n🥣");
+    expect(recipeFromCaption(moved)!.steps.at(-1)).toEqual(COOKING);
+  });
+
+  it("does not count resting or preheating as cooking, nor drop a real 'partage'", () => {
+    const draft = recipeFromCaption("Pain maison\nIngrédients :\n- 500 g de farine\n- 1 sachet de levure\nPréparation :\nPréchauffe le four à 200°C 10 min.\nPartage la pâte en deux.\nLaisse reposer 30 min.\nEnfourne 35 min à 200°C.")!;
+    expect(draft.cook_minutes.value).toBe(35);
+    expect(draft.steps).toHaveLength(4);
+  });
+});
+
+describe("recipeFromCaption, ads and contests", () => {
+  it.each([
+    ["contest", "CONCOURS TERMINÉ\nPour cuisiner nos recettes de Noël :\n- Sapin de Noël\n- feuilletés au saumon\n- truffes tiramisu\nEt bien d’autres !\nJusqu’au 23/12"],
+    ["price list", "Le fabricant baisse le prix de ses airfryers\n👉 Petit : 109,99 € au lieu de 134,99 €\n👉 Grand : 199,99 € au lieu de 249,99 €\nÀ savoir : le verre est lourd, prends-le par les poignées."],
+    ["ingredients only", "Le dessert de Noël\nRecette dispo sur notre profil : truffes tiramisu !\nIngrédients pour 10 truffes :\n200g de biscuits\n80g de mascarpone\nCollaboration commerciale\n##truffes"],
+  ])("%s", (_, caption) => {
+    expect(recipeFromCaption(caption)).toBeNull();
+  });
+
+  it("keeps the recipe and leaves out the e-book, price and partnership lines", () => {
+    const draft = recipeFromCaption("Truffes\nIngrédients pour 10 truffes :\n200g de biscuits\n80g de mascarpone\nCollaboration commerciale\nPréparation :\nMélange tout.\nCuisson : 160 °C pendant 25 min en mode Bake. Vérifie avec la lame d’un couteau.\nCette recette vient de mon ebook !\nEbook à 7,90 €")!;
+    expect(draft.ingredients.map((i) => i.name)).toEqual(["biscuits", "mascarpone"]);
+    expect(draft.cook_minutes.value).toBe(25);
+    expect(draft.steps.map((s) => s.text)).toEqual(["Mélange tout.", "Cuisson : 160 °C pendant 25 min en mode Bake.", "Vérifie avec la lame d’un couteau."]);
   });
 });
