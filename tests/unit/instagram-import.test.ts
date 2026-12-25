@@ -239,3 +239,28 @@ Ces temps changent selon ton airfryer.`;
     expect(recipeFromCaption(guide)).toBeNull();
   });
 });
+
+describe("recipeFromCaption, recipe pointed to elsewhere", () => {
+  // A real public Reel caption (2026), brand name removed.
+  const GRATIN = `Ce gratin de courgette plaira à petits... et grands !
+À peine 5 minutes pour le préparer, et on enfourne pendant 45 minutes à 180°C 😋
+
+Ingrédients pour 2 personnes :
+- 1 courgette
+- 4 tranches de jambon blanc
+- 75g de comté râpé
+- 1 càs de chapelure
+Retrouvez la recette sur notre profil : Gratin de courgette, jambon & fromage 🧑‍🍳`;
+
+  it("takes the name from the pointer line, times and baking from the introduction", () => {
+    const draft = recipeFromCaption(GRATIN)!;
+    expect(draft.title.value).toBe("Gratin de courgette, jambon & fromage");
+    expect([draft.servings.value, draft.prep_minutes.value, draft.cook_minutes.value]).toEqual([2, 5, 45]);
+    expect(draft.ingredients).toHaveLength(4);
+    expect(draft.steps).toEqual([{ text: "On enfourne pendant 45 minutes à 180°C.", timer_minutes: 45 }]);
+  });
+
+  it("is no recipe when the pointer line is the only method", () => {
+    expect(recipeFromCaption(GRATIN.replace(/À peine.*\n/, ""))).toBeNull();
+  });
+});

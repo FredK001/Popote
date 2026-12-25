@@ -22,7 +22,7 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   const lines = start < 0 ? [] : all.slice(start);
   if (lines.length < 2) return null;
 
-  const title = titleFrom(lines[0]);
+  let title = titleFrom(lines[0]);
   let servings: number | null = null;
   let prep: number | null = null;
   let cook: number | null = null;
@@ -42,6 +42,12 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
 
   for (const line of lines.slice(1)) {
     if (LINK_IN_BIO.test(line) && !/\d/.test(line)) continue;
+    if (POINTER.test(line) && !/\d/.test(line)) {
+      // "Retrouvez la recette sur notre profil : Gratin de courgette": the dish's real name.
+      const named = line.match(/\s:\s+(\p{L}[^:]{2,80})$/u);
+      if (named) title = titleFrom(named[1]) ?? title;
+      continue;
+    }
     const dotted = dottedIngredients(line);
     if (dotted) {
       mode = "ingredients";
@@ -113,6 +119,13 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
     } else description.push(text);
   }
 
+  const intro = description.join(" ");
+  prep ??= minutesIn(intro.match(PREP_TIME)?.[0] ?? "");
+  const baking = intro.match(BAKING);
+  if (baking) cook ??= minutesIn(baking[0]);
+  // The only method given is in the introduction: "… et on enfourne pendant 45 minutes à 180°C".
+  if (steps.length === 0 && baking) addSteps(baking[0]);
+
   const allSteps = [...prepNotes, ...steps].filter(Boolean);
   if (!title || ingredients.length < 2 || allSteps.length === 0) return null;
 
@@ -137,6 +150,11 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
     problem: "none",
   };
 }
+
+/** "Retrouvez la recette sur notre profil": says where the recipe is, not how to make it. */
+const POINTER = /\b(?:retrouve[rz]?|découvre[rz]?)\b.*\brecette\b.*\b(?:profil|bio|app|application|appli|site|compte|blog)\b/i;
+const PREP_TIME = /\d{1,3}\s*(?:min|minutes|mn)\s+(?:de préparation|pour (?:(?:le|la|les) )?préparer)/i;
+const BAKING = /\b(?:on enfourne|enfourne[rz]?)\b[^.!?\n]*?\d{1,3}\s*(?:min|minutes|mn)\b(?:\s+à\s+\d{2,3}\s*°\s*C?)?/i;
 
 const LINK_IN_BIO = /\b(?:lien|link) (?:est )?(?:dans|en|in) (?:la |ma |ta |notre |my )?bio\b/i;
 
