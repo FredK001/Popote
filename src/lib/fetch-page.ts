@@ -67,7 +67,12 @@ export async function fetchJson(raw: string): Promise<unknown> {
   }
 }
 
-async function fetchText(raw: string, accept: string, type: RegExp): Promise<{ url: string; body: string }> {
+/** Same guard, for a site's public list of pages (sitemap), larger than a page. */
+export async function fetchXml(raw: string): Promise<string> {
+  return (await fetchText(raw, "application/xml,text/xml", /xml/i, 12_000_000)).body;
+}
+
+async function fetchText(raw: string, accept: string, type: RegExp, maxBytes = MAX_BYTES): Promise<{ url: string; body: string }> {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -94,7 +99,7 @@ async function fetchText(raw: string, accept: string, type: RegExp): Promise<{ u
     }
     if (!res.ok) throw new FetchPageError("unreachable");
     if (!type.test(res.headers.get("content-type") ?? "")) throw new FetchPageError("not_html");
-    if (Number(res.headers.get("content-length") ?? 0) > MAX_BYTES) throw new FetchPageError("too_large");
+    if (Number(res.headers.get("content-length") ?? 0) > maxBytes) throw new FetchPageError("too_large");
 
     const reader = res.body?.getReader();
     if (!reader) throw new FetchPageError("unreachable");
@@ -104,7 +109,7 @@ async function fetchText(raw: string, accept: string, type: RegExp): Promise<{ u
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new FetchPageError("too_large");
       }

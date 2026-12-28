@@ -406,7 +406,7 @@ function bakingMinutes(step: string): number | null {
 }
 
 /** A step that waits ("Enfourne 25 min", "30min au frigo") gets a timer. */
-function timerIn(step: string): number | null {
+export function timerIn(step: string): number | null {
   if (!TEMPERATURE.test(step) && !/\b(?:four|enfourne|cuire|cuisson|cuis|laisse|repos|reposer|frigo|réfrigérateur|mijoter|mijote|congélateur|attends|patiente)\w*/i.test(step)) return null;
   return minutesIn(step);
 }

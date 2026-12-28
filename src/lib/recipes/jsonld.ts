@@ -90,7 +90,8 @@ function instructions(v: Json | undefined): string[] {
   if (Array.isArray(v)) return v.flatMap((item) => instructions(item));
   if (isObject(v)) {
     if (hasType(v, "HowToSection")) return instructions(v.itemListElement);
-    const t = text(v.text ?? v.name);
+    // Jow ends some steps with a pointer to its own page.
+    const t = text(v.text ?? v.name)?.replace(/[\s*]*consultez nos tips pour cette étape[\s.*]*$/i, "");
     return t ? [t] : [];
   }
   return [];

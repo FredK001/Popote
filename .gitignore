@@ -50,3 +50,6 @@ supabase/.temp
 /blob-report/
 
 !.env.example
+
+# text recognition engine, copied from node_modules (scripts/copy-ocr.mjs)
+/public/ocr/

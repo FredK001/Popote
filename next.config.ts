@@ -24,6 +24,11 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Text recognition engine: several MB, only changes with a release of the library.
+        source: "/ocr/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=2592000" }],
+      },
+      {
         // The service worker must always be revalidated so updates reach installed apps.
         source: "/sw.js",
         headers: [
