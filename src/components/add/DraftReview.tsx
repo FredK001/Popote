@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { RecipePhoto } from "@/components/recipe/RecipePhoto";
 import { Button } from "@/components/ui/Button";
 import { categoryTint } from "@/components/ui/CategoryChip";
@@ -9,9 +9,13 @@ import { InfoPill } from "@/components/ui/Pills";
 import { pointsToCheck, type RecipeDraft } from "@/lib/ai/schema";
 import { answerQuestion, chooseFieldValue, chooseIngredientQuantity } from "@/lib/ai/to-recipe";
 import { cx } from "@/lib/cx";
+import { timerIn } from "@/lib/recipes/caption";
+import { stepsFromScreenText } from "@/lib/recipes/screenshot-text";
+import { withSteps, type SiteSteps } from "@/lib/recipes/site-match";
 import { formatDuration } from "@/lib/recipes/format";
 import { formatQuantity } from "@/lib/recipes/quantities";
 import { format, t } from "@/messages";
+import { ScreenshotButton } from "./ScreenshotButton";
 
 const a = t.add;
 
@@ -23,6 +27,11 @@ type Props = {
   sourceUrl: string | null;
   /** Photo copied from the source page (link import). */
   photoPath?: string | null;
+  /** The author's site the steps were taken from. */
+  stepsFrom?: SiteSteps | null;
+  /** A close recipe on the author's site: its steps are proposed. */
+  similar?: SiteSteps | null;
+  onUseSimilar?: (draft: RecipeDraft) => void;
   /** Photos mode: one more photo to clarify. */
   onMorePhoto?: (file: File) => void;
   refining: boolean;
@@ -49,13 +58,22 @@ function Choice({ children, onClick }: { children: string; onClick: () => void }
  * "Voilà ta fiche": the draft, with unsure fields highlighted in yellow and the
  * AI's questions as one-tap answers. Everything else is ready to save.
  */
-export function DraftReview({ draft, onChange, sourceUrl, photoPath, onMorePhoto, refining, onSave, onEdit, saving, error }: Props) {
+export function DraftReview({ draft, onChange, sourceUrl, photoPath, stepsFrom, similar, onUseSimilar, onMorePhoto, refining, onSave, onEdit, saving, error }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const toCheck = pointsToCheck(draft);
   const total = (draft.prep_minutes.value ?? 0) + (draft.cook_minutes.value ?? 0);
   const timers = draft.steps.filter((s) => s.timer_minutes).map((s) => s.timer_minutes!);
+  const [stepsRead, setStepsRead] = useState(false);
   const noSteps = draft.steps.length === 0;
   const unsure = (f: { confidence: string }) => f.confidence === "low";
+
+  function readSteps(text: string): boolean {
+    const steps = stepsFromScreenText(text);
+    if (steps.length === 0) return false;
+    onChange({ ...draft, problem: "none", steps: steps.slice(0, 60).map((s) => ({ text: s.slice(0, 2000), timer_minutes: timerIn(s) })) });
+    setStepsRead(true);
+    return true;
+  }
 
   return (
     <div className="px-gutter pb-40">
@@ -192,13 +210,35 @@ export function DraftReview({ draft, onChange, sourceUrl, photoPath, onMorePhoto
       <h2 className="mt-6 mb-1 flex items-baseline justify-between text-h2">
         {t.recipe.steps}
         <small className="text-small font-medium text-encre-3">
-          {!noSteps && format(a.stepsCount, { n: draft.steps.length })}
+          {!noSteps && (draft.steps.length === 1 ? a.stepsCountOne : format(a.stepsCount, { n: draft.steps.length }))}
           {timers.length > 0 && `, ${format(a.timersFound, { n: timers[0] })}`}
         </small>
       </h2>
+      {stepsFrom && !noSteps && (
+        <p className="mb-1 text-small text-encre-2">
+          {format(a.stepsFrom, { host: stepsFrom.host })}{" "}
+          <a href={stepsFrom.url} target="_blank" rel="noreferrer" className="inline-flex min-h-tap items-center font-semibold underline underline-offset-3">
+            {stepsFrom.title}
+          </a>
+        </p>
+      )}
+      {stepsRead && <p className="mb-1 rounded-card bg-alerte-soft p-4 text-small font-semibold text-alerte-ink">{a.screensRead}</p>}
+      {similar && !stepsRead && (
+        <div className="mb-3 rounded-card border border-trait bg-surface p-4 text-small">
+          <h3 className="text-h3">{format(a.similarTitle, { host: similar.host })}</h3>
+          <a href={similar.url} target="_blank" rel="noreferrer" className="inline-flex min-h-tap items-center font-semibold underline underline-offset-3">
+            {similar.title}
+          </a>
+          <p className="mb-3 text-encre-2">{a.similarLead}</p>
+          <Button variant="secondary" icon="check" block onClick={() => onUseSimilar?.(withSteps(draft, similar, false))}>
+            {a.similarUse}
+          </Button>
+        </div>
+      )}
       {noSteps && (
         <div className="rounded-card bg-alerte-soft p-4 text-small text-alerte-ink">
-          <p>{a.noStepsHint}</p>
+          <p className="mb-3">{a.noStepsHint}</p>
+          <ScreenshotButton onText={readSteps} />
           {sourceUrl && (
             <a href={sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex min-h-tap items-center font-bold underline underline-offset-3">
               {a.openSource}

@@ -8,6 +8,8 @@ import { FetchPageError, fetchPage } from "@/lib/fetch-page";
 import { importRecipePhoto } from "@/lib/import-photo";
 import { recipeFromCaption } from "@/lib/recipes/caption";
 import { readVideoPost, type VideoPost } from "@/lib/recipes/video-post";
+import { withSteps } from "@/lib/recipes/site-match";
+import { findSteps } from "@/lib/recipes/source-site";
 import { findRecipeNode, pageText, recipeFromJsonLd, recipeImageUrl } from "@/lib/recipes/jsonld";
 
 /** Error codes the add screen knows how to explain. */
@@ -142,8 +144,13 @@ async function videoDraft(userId: string, post: VideoPost) {
   const photo = () => (imageUrl ? importRecipePhoto(userId, imageUrl) : Promise.resolve(null));
 
   const parsed = recipeFromCaption(post.caption);
-  const withoutAi = async (draft: RecipeDraft) =>
-    NextResponse.json({ draft, sourceUrl, photoPath: await photo(), usedAi: false });
+  const withoutAi = async (draft: RecipeDraft, more: object = {}) =>
+    NextResponse.json({ draft, sourceUrl, photoPath: await photo(), usedAi: false, ...more });
+
+  // No method, or just a cooking time: the author's own site may have the whole recipe.
+  const elsewhere = parsed && parsed.steps.length <= 1 ? await findSteps(post.caption, post.author, parsed) : null;
+  if (parsed && elsewhere?.same) return withoutAi(withSteps(parsed, elsewhere.found, true), { stepsFrom: elsewhere.found });
+  if (parsed && elsewhere) return withoutAi(parsed, { similar: elsewhere.found });
   if (parsed && parsed.problem === "none") return withoutAi(parsed);
 
   // Ingredients without a method: the AI may find one in the text, else the cook writes it.

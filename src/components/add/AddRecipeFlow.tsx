@@ -15,10 +15,13 @@ import type { RecipeDraft } from "@/lib/ai/schema";
 import { draftToRecipeInput } from "@/lib/ai/to-recipe";
 import { cx } from "@/lib/cx";
 import { resizeImage } from "@/lib/image-resize";
+import { recipeFromCaption } from "@/lib/recipes/caption";
 import type { RecipeInput } from "@/lib/recipes/schema";
+import type { SiteSteps } from "@/lib/recipes/site-match";
 import type { Category } from "@/lib/recipes/types";
 import { format, t } from "@/messages";
 import { DraftReview } from "./DraftReview";
+import { ScreenshotButton } from "./ScreenshotButton";
 import { useSpeech } from "./useSpeech";
 
 const a = t.add;
@@ -63,6 +66,9 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   /** Photo copied from the source page (link import). */
   const [importedPhoto, setImportedPhoto] = useState<string | null>(null);
+  /** Where the steps come from (the author's site), or a close recipe found there. */
+  const [stepsFrom, setStepsFrom] = useState<SiteSteps | null>(null);
+  const [similar, setSimilar] = useState<SiteSteps | null>(null);
   const [refining, setRefining] = useState(false);
   const [prefill, setPrefill] = useState<RecipeInput | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -97,6 +103,8 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
       draft?: RecipeDraft;
       sourceUrl?: string;
       photoPath?: string | null;
+      stepsFrom?: SiteSteps;
+      similar?: SiteSteps;
       error?: DraftErrorCode;
     };
     if (!res.ok || !body.draft) {
@@ -106,6 +114,8 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
     setDraft(body.draft);
     if (body.sourceUrl) setSourceUrl(body.sourceUrl);
     if (body.photoPath) setImportedPhoto(body.photoPath);
+    setStepsFrom(body.stepsFrom ?? null);
+    setSimilar(body.similar ?? null);
     setScreen({ name: "review", way });
   }
 
@@ -125,6 +135,18 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
     setImportedPhoto(null);
     setScreen({ name: "loading", way });
     void request(way);
+  }
+
+  /** A recipe written in the pictures of a post, read on the device. */
+  function openScreenText(read: string): boolean {
+    const found = recipeFromCaption(read);
+    if (!found) return false;
+    setDraft(found);
+    setSourceUrl(/^https?:\/\/\S+$/.test(url.trim()) ? url.trim() : null);
+    setStepsFrom(null);
+    setSimilar(null);
+    setScreen({ name: "review", way: "link" });
+    return true;
   }
 
   async function addPhotos(files: FileList | null) {
@@ -231,6 +253,13 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
           }}
           sourceUrl={sourceUrl}
           photoPath={importedPhoto}
+          stepsFrom={stepsFrom}
+          similar={similar}
+          onUseSimilar={(next) => {
+            setDraft(next);
+            setStepsFrom(similar);
+            setSimilar(null);
+          }}
           onMorePhoto={screen.way === "photos" && photos.length < MAX_PHOTOS ? refineWithPhoto : undefined}
           refining={refining}
           onSave={save}
@@ -250,6 +279,7 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
           code={screen.code}
           onRetry={() => setScreen(screen.way === "photos" ? { name: "input", way: "photos" } : { name: "input", way: screen.way })}
           onOtherWay={backToChoice}
+          onScreenText={openScreenText}
         />
       </main>
     );
@@ -463,8 +493,11 @@ function TextArea({ label, value, onChange, placeholder, rows = 6 }: { label: st
 const SETTINGS_ERRORS: DraftErrorCode[] = ["not_connected", "auth_expired", "cap_reached"];
 const LINK_ERRORS: DraftErrorCode[] = ["link_unreachable", "link_no_recipe", "video_no_recipe", "photos_no_recipe", "video_unreadable", "youtube_unavailable"];
 
+/** The recipe may be written in the pictures: screenshots can be read. */
+const SCREEN_ERRORS: DraftErrorCode[] = ["video_no_recipe", "photos_no_recipe", "video_unreadable"];
+
 /** Says what happened and how to succeed next time. Never a dead end. */
-function AddError({ code, onRetry, onOtherWay }: { code: DraftErrorCode; onRetry: () => void; onOtherWay: () => void }) {
+function AddError({ code, onRetry, onOtherWay, onScreenText }: { code: DraftErrorCode; onRetry: () => void; onOtherWay: () => void; onScreenText: (text: string) => boolean }) {
   const errors: Record<string, { title: string; lead: string; tips: readonly string[] }> = a.errors;
   const copy = errors[code] ?? a.errors.unavailable;
   const toSettings = SETTINGS_ERRORS.includes(code);
@@ -487,12 +520,13 @@ function AddError({ code, onRetry, onOtherWay }: { code: DraftErrorCode; onRetry
         </ul>
       )}
       <div className="mt-6 space-y-3">
+        {SCREEN_ERRORS.includes(code) && <ScreenshotButton onText={onScreenText} />}
         {toSettings ? (
           <Link href="/profil/ia" className={buttonClasses("primary", true)}>
             {a.toSettings}
           </Link>
         ) : (
-          <Button block icon="refresh" onClick={onRetry}>
+          <Button block icon="refresh" variant={SCREEN_ERRORS.includes(code) ? "secondary" : "primary"} onClick={onRetry}>
             {a.retry}
           </Button>
         )}
