@@ -54,6 +54,7 @@ export function DraftReview({ draft, onChange, sourceUrl, photoPath, onMorePhoto
   const toCheck = pointsToCheck(draft);
   const total = (draft.prep_minutes.value ?? 0) + (draft.cook_minutes.value ?? 0);
   const timers = draft.steps.filter((s) => s.timer_minutes).map((s) => s.timer_minutes!);
+  const noSteps = draft.steps.length === 0;
   const unsure = (f: { confidence: string }) => f.confidence === "low";
 
   return (
@@ -69,11 +70,11 @@ export function DraftReview({ draft, onChange, sourceUrl, photoPath, onMorePhoto
         role="status"
         className={cx(
           "mt-4 flex items-start gap-3 rounded-card px-4 py-3.5 text-small font-semibold",
-          toCheck ? "bg-alerte-soft text-alerte-ink" : "bg-succes-soft text-succes",
+          toCheck || noSteps ? "bg-alerte-soft text-alerte-ink" : "bg-succes-soft text-succes",
         )}
       >
-        <Icon name={toCheck ? "alert" : "check"} className={toCheck ? "text-alerte" : undefined} />
-        {toCheck === 0 ? a.reviewAllGood : toCheck === 1 ? a.reviewCheck : format(a.reviewChecks, { n: toCheck })}
+        <Icon name={toCheck || noSteps ? "alert" : "check"} className={toCheck || noSteps ? "text-alerte" : undefined} />
+        {noSteps ? a.reviewNoSteps : toCheck === 0 ? a.reviewAllGood : toCheck === 1 ? a.reviewCheck : format(a.reviewChecks, { n: toCheck })}
       </p>
       {sourceUrl && (
         <p className="mt-2 text-small text-encre-3">{format(a.reviewSource, { host: new URL(sourceUrl).hostname.replace(/^www\./, "") })}</p>
@@ -191,10 +192,20 @@ export function DraftReview({ draft, onChange, sourceUrl, photoPath, onMorePhoto
       <h2 className="mt-6 mb-1 flex items-baseline justify-between text-h2">
         {t.recipe.steps}
         <small className="text-small font-medium text-encre-3">
-          {format(a.stepsCount, { n: draft.steps.length })}
+          {!noSteps && format(a.stepsCount, { n: draft.steps.length })}
           {timers.length > 0 && `, ${format(a.timersFound, { n: timers[0] })}`}
         </small>
       </h2>
+      {noSteps && (
+        <div className="rounded-card bg-alerte-soft p-4 text-small text-alerte-ink">
+          <p>{a.noStepsHint}</p>
+          {sourceUrl && (
+            <a href={sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex min-h-tap items-center font-bold underline underline-offset-3">
+              {a.openSource}
+            </a>
+          )}
+        </div>
+      )}
       <ol className="space-y-1">
         {draft.steps.map((step, i) => (
           <li key={i} className="grid grid-cols-[2rem_1fr] gap-2.5 py-1.5 text-small">
@@ -214,12 +225,21 @@ export function DraftReview({ draft, onChange, sourceUrl, photoPath, onMorePhoto
               {error}
             </p>
           )}
-          <Button icon="addbook" block disabled={saving || refining} onClick={onSave}>
-            {saving ? a.saving : a.save}
-          </Button>
-          <Button variant="text" block disabled={saving} onClick={onEdit}>
-            {a.edit}
-          </Button>
+          {noSteps ? (
+            // A recipe cannot be saved without a method.
+            <Button icon="pen" block disabled={saving || refining} onClick={onEdit}>
+              {a.writeSteps}
+            </Button>
+          ) : (
+            <>
+              <Button icon="addbook" block disabled={saving || refining} onClick={onSave}>
+                {saving ? a.saving : a.save}
+              </Button>
+              <Button variant="text" block disabled={saving} onClick={onEdit}>
+                {a.edit}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -10,7 +10,9 @@ import { guessCategory } from "./jsonld";
  * per line, as a bulleted list, in one line after a heading ("La pâte : 320g de
  * farine, 3 œufs") or flattened without separators (TikTok: "250g de farine 3 oeufs
  * 500 ml de lait"), and steps as a numbered list or as prose. Null when the caption
- * holds no recipe (no ingredients or no steps): "recipe in the comments", "link in bio".
+ * holds no recipe: "recipe in the comments", "link in bio". When it gives the ingredients
+ * but the method is only shown in the video, the draft has no steps and
+ * `problem: "partial"`: the cook writes them before saving.
  */
 export function recipeFromCaption(caption: string): RecipeDraft | null {
   const all = unflatten(clean(caption))
@@ -19,10 +21,17 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
     .filter((l) => l && !/^[-–—_.•·*=~]+$/.test(l));
   // Skip a first line written in decorative letters ("ᑕᖇᕮ̂ᑭᕮS"): the title is the first readable one.
   const start = all.findIndex((l) => (l.match(/\p{Script=Latin}/gu)?.length ?? 0) >= 3);
-  const lines = start < 0 ? [] : all.slice(start);
+  let lines = start < 0 ? [] : all.slice(start);
   if (lines.length < 2) return null;
 
   let title = titleFrom(lines[0]);
+  if (WHERE_IS_IT.test(lines[0]) || LINK_IN_BIO.test(lines[0])) {
+    // "La recette vous attend à la fin de la vidéo !" is no name: the next line may be one.
+    const next = lines[1];
+    const named = next.length <= 80 && !/[:.]$/.test(next) && !BULLET.test(next) && !NUMBERED.test(next) && !startsWithQuantity(next);
+    title = named ? titleFrom(next) : null;
+    if (named) lines = lines.slice(1);
+  }
   let servings: number | null = null;
   let prep: number | null = null;
   let cook: number | null = null;
@@ -30,6 +39,7 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   const prepNotes: string[] = [];
   const steps: string[] = [];
   const description: string[] = [];
+  const warnings: string[] = [];
   let mode: "intro" | "ingredients" | "steps" = "intro";
 
   const addIngredient = (raw: string) => {
@@ -51,6 +61,12 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
       continue;
     }
     if (PROMO.test(line)) continue;
+    if (WARNING.test(line.replace(BULLET, ""))) {
+      warnings.push(line.replace(BULLET, ""));
+      continue;
+    }
+    // "Vous faites quel dessert au réveillon ?", under the list: for the audience.
+    if (mode === "ingredients" && /\?$/.test(line)) continue;
     const dotted = dottedIngredients(line);
     if (dotted) {
       mode = "ingredients";
@@ -127,8 +143,12 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
         if (startsWithQuantity(text) && !/\.$/.test(text)) itemsOf(text).forEach(addIngredient);
         else addIngredient(text);
       } else if (mode === "ingredients" && looksLikeStep(text)) {
+        // "* 1 cuillère à soupe de sucre. Mélange le tout.": the method follows the last ingredient.
+        const [first, ...others] = text.split(/(?<=\p{L}{3}\.)\s+(?=\p{Lu})/u);
+        const glued = bulleted && others.length > 0 && startsWithQuantity(first) && looksLikeIngredient(first) && minutesIn(first) == null;
+        if (glued) addIngredient(first);
         mode = "steps";
-        addSteps(text);
+        addSteps(glued ? others.join(" ") : text);
       } else if (mode === "ingredients") {
         // "Demi poivron vert, jaune et rouge": still an ingredient, flagged to check.
         addIngredient(text);
@@ -146,7 +166,10 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   const allSteps = [...prepNotes, ...steps, ...cookingLast].filter(Boolean);
   // Not announced as such: added up from the steps, to check.
   const cookFromSteps = cook == null ? steps.reduce((sum, s) => sum + (bakingMinutes(s) ?? 0), 0) : 0;
-  if (!title || ingredients.length < 2 || allSteps.length === 0) return null;
+  if (ingredients.length < 2) return null;
+  const partial = steps.length === 0 && cookingLast.length === 0;
+  // Without a method, only a real list of quantities tells a recipe from an ad.
+  if (partial && ingredients.filter((i) => i.quantity != null).length < 2) return null;
   // A list without a single quantity is something else: a contest, a menu, a shop's selection.
   if (ingredients.every((i) => i.quantity == null)) return null;
 
@@ -156,24 +179,29 @@ export function recipeFromCaption(caption: string): RecipeDraft | null {
   return {
     // The first line of a caption is often a hook rather than a title: to check.
     title: low(title),
-    description: description.join(" ").slice(0, 500) || null,
+    // Health warnings are kept whole, whatever the length of the story before them.
+    description: [description.join(" ").slice(0, 500), warnings.join(" ").slice(0, 1000)].filter(Boolean).join("\n\n") || null,
     servings: servings != null ? sure<number>(servings) : low<number>(null),
     prep_minutes: sure<number>(prep),
     cook_minutes: cookFromSteps > 0 ? low<number>(cookFromSteps) : sure<number>(cook),
     difficulty: sure<number>(null),
-    category_key: guessCategory(`${title} ${caption.match(/#\S+/g)?.join(" ") ?? ""}`),
+    category_key: guessCategory(`${title ?? ""} ${caption.match(/#\S+/g)?.join(" ") ?? ""}`),
     tags: [],
     origin_label: null,
     ingredients: ingredients.slice(0, 80),
     steps: allSteps.slice(0, 60).map((s) => ({ text: s.slice(0, 2000), timer_minutes: timerIn(s) })),
     questions: [],
     dish_photo_index: null,
-    problem: "none",
+    problem: partial ? "partial" : "none",
   };
 }
 
 /** "Retrouvez la recette sur notre profil": says where the recipe is, not how to make it. */
 const POINTER = /\b(?:retrouve[rz]?|découvre[rz]?)\b.*\brecette\b.*\b(?:profil|bio|app|application|appli|site|compte|blog)\b|\brecette (?:complète )?(?:est )?(?:dispo(?:nible)?\b|(?:sur|dans) (?:le|la|notre|mon|ma|l['’])\s?(?:profil|bio|app|site|compte|blog))/i;
+/** "La recette vous attend à la fin de la vidéo", "Recette en commentaire": where it is, not its name. */
+const WHERE_IS_IT = /^(?:la |ma |notre )?recette (?:complète |détaillée )?(?:(?:vous|t['’]|te) ?attend |est |se trouve )?(?:en|dans|sous|à la fin de)\b.{0,25}\b(?:vidéo|commentaires?|description|légende)[\s!.…:]*$/i;
+/** Health warnings: worth keeping, but not a step. */
+const WARNING = /^(?:précautions?\b|avertissement\b|(?:cette (?:recette|préparation) est )?déconseillée? aux )/i;
 /** Prices, e-books and paid partnerships. */
 const PROMO = /€|\be-?book\b|^collaboration commerciale|^\d+ recettes\b/i;
 const PREP_TIME = /\d{1,3}\s*(?:min|minutes|mn)\s+(?:de préparation|pour (?:(?:le|la|les) )?préparer)/i;
@@ -182,7 +210,7 @@ const BAKING = /\b(?:on enfourne|enfourne[rz]?)\b[^.!?\n]*?\d{1,3}\s*(?:min|minu
 /** "Enregistre la recette pour la refaire !", "Abonne-toi": for the audience, not for the cook. */
 const CALL_TO_ACTION = /^(?:enregistre[rz]?|sauvegarde[rz]?|abonne[- ]|abonnez|likez?\b|suis[- ]moi|suivez[- ]|partagez?\s+(?:à|avec|cette|la recette|ce)\s|(?:dis|dites)[- ](?:moi|nous)|identifiez?\s|commentez?\s|bon app[ée]tit)/i;
 
-const LINK_IN_BIO = /\b(?:lien|link) (?:est )?(?:dans|en|in) (?:la |ma |ta |notre |my )?bio\b/i;
+const LINK_IN_BIO = /\b(?:lien|link) (?:est )?(?:dans|en|in) (?:la |le |ma |ta |notre |my )?bio\b/i;
 
 /**
  * Ingredients on one line, separated by middle dots ("30 g de beurre · 1 jaune d'œuf ·
@@ -228,6 +256,7 @@ function unflatten(text: string): string {
   return text
     .replace(/(?:[ \t]*[•·][ \t]*){2,}/g, "\n")
     .replace(/([^\n])[ \t]+(?=(?:Ingr[ée]dients?|Préparation|Étapes|Instructions)\s*:)/g, "$1\n")
+    .replace(/([^\n])[ \t]+(?=(?:Précautions?(?: sanitaires?)?|Avertissement)\s*:)/g, "$1\n")
     .replace(/([^\n\d])[ \t]+(?=\d{1,2}[.)][ \t]+\p{Lu})/gu, "$1\n")
     .replace(/([^\n])[ \t]+(?=(?:Dans (?:un|une|le|la|les) |Préchauffe[rz]? |Commence[rz]? par |Pour réaliser ))/g, "$1\n");
 }
