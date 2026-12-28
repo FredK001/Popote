@@ -165,7 +165,9 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
 
   function edit() {
     startSaving(async () => {
-      setPrefill(await toInput());
+      const input = await toInput();
+      // A missing title is left for the cook to write, not replaced by a default one.
+      setPrefill({ ...input, title: draft?.title.value ?? "" });
       setScreen({ name: "edit" });
     });
   }

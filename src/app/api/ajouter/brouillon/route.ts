@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { AiError, draftRecipe, type AiErrorKind, type DraftInput } from "@/lib/ai/provider";
-import { recipeDraft } from "@/lib/ai/schema";
+import { recipeDraft, type RecipeDraft } from "@/lib/ai/schema";
 import { getAiProvider, underRateLimit } from "@/lib/ai/server";
 import { getUserId } from "@/lib/auth";
 import { FetchPageError, fetchPage } from "@/lib/fetch-page";
@@ -142,14 +142,18 @@ async function videoDraft(userId: string, post: VideoPost) {
   const photo = () => (imageUrl ? importRecipePhoto(userId, imageUrl) : Promise.resolve(null));
 
   const parsed = recipeFromCaption(post.caption);
-  if (parsed) return NextResponse.json({ draft: parsed, sourceUrl, photoPath: await photo(), usedAi: false });
+  const withoutAi = async (draft: RecipeDraft) =>
+    NextResponse.json({ draft, sourceUrl, photoPath: await photo(), usedAi: false });
+  if (parsed && parsed.problem === "none") return withoutAi(parsed);
 
+  // Ingredients without a method: the AI may find one in the text, else the cook writes it.
   const provider = await getAiProvider(userId);
-  if (!provider) return fail(noRecipe);
+  if (!provider) return parsed ? withoutAi(parsed) : fail(noRecipe);
   try {
     const [draft, photoPath] = await Promise.all([draftRecipe(provider, { mode: "text", text: post.caption }), photo()]);
     return NextResponse.json({ draft, sourceUrl, photoPath, usedAi: true });
   } catch (e) {
+    if (parsed) return withoutAi(parsed);
     if (e instanceof AiError && e.kind === "unreadable") return fail(noRecipe);
     return aiFailure(e);
   }

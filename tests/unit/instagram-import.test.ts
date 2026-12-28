@@ -174,7 +174,7 @@ Mélange le beurre et l'œuf, ajoute la farine puis les pépites. Forme des boul
   it.each([
     ["an ad with a link in bio", NO_RECIPE],
     ["a recipe in the comments", "Le meilleur tiramisu de ma vie 😍\nRecette en commentaire 👇\n#tiramisu"],
-    ["ingredients without a method", "Salade d'été\n- 2 tomates\n- 1 concombre\n- Feta"],
+    ["a list without quantities nor method", "Salade d'été\n- tomates\n- 1 concombre\n- Feta"],
     ["an empty caption", ""],
   ])("returns null for %s", (_, caption) => {
     expect(recipeFromCaption(caption)).toBeNull();
@@ -261,8 +261,9 @@ Retrouvez la recette sur notre profil : Gratin de courgette, jambon & fromage �
     expect(draft.steps).toEqual([{ text: "On enfourne pendant 45 minutes à 180°C.", timer_minutes: 45 }]);
   });
 
-  it("is no recipe when the pointer line is the only method", () => {
-    expect(recipeFromCaption(GRATIN.replace(/À peine.*\n/, ""))).toBeNull();
+  it("has no steps when the pointer line is the only method", () => {
+    const draft = recipeFromCaption(GRATIN.replace(/À peine.*\n/, ""))!;
+    expect(draft).toMatchObject({ problem: "partial", steps: [], title: { value: "Gratin de courgette, jambon & fromage" } });
   });
 });
 
@@ -307,7 +308,6 @@ describe("recipeFromCaption, ads and contests", () => {
   it.each([
     ["contest", "CONCOURS TERMINÉ\nPour cuisiner nos recettes de Noël :\n- Sapin de Noël\n- feuilletés au saumon\n- truffes tiramisu\nEt bien d’autres !\nJusqu’au 23/12"],
     ["price list", "Le fabricant baisse le prix de ses airfryers\n👉 Petit : 109,99 € au lieu de 134,99 €\n👉 Grand : 199,99 € au lieu de 249,99 €\nÀ savoir : le verre est lourd, prends-le par les poignées."],
-    ["ingredients only", "Le dessert de Noël\nRecette dispo sur notre profil : truffes tiramisu !\nIngrédients pour 10 truffes :\n200g de biscuits\n80g de mascarpone\nCollaboration commerciale\n##truffes"],
   ])("%s", (_, caption) => {
     expect(recipeFromCaption(caption)).toBeNull();
   });
@@ -317,5 +317,44 @@ describe("recipeFromCaption, ads and contests", () => {
     expect(draft.ingredients.map((i) => i.name)).toEqual(["biscuits", "mascarpone"]);
     expect(draft.cook_minutes.value).toBe(25);
     expect(draft.steps.map((s) => s.text)).toEqual(["Mélange tout.", "Cuisson : 160 °C pendant 25 min en mode Bake.", "Vérifie avec la lame d’un couteau."]);
+  });
+});
+
+describe("recipeFromCaption, method only in the video", () => {
+  // A real public Reel caption (2026), shortened.
+  const FILET = `La recette vous attend à la fin de la vidéo ! ❤️
+
+C’est une recette que ma grand-mère faisait tous les ans pour les fêtes.
+
+Ingrédients :
+* 2 filets mignons de porc bien frais
+* 1 kg de gros sel
+* 50 g d’ail en poudre
+* 1 cuillère à soupe de cassonade. Précaution sanitaire : le salage maison nécessite une température maîtrisée entre 0 et 4 °C. Le sel seul ne garantit pas l’élimination des agents pathogènes. Cette préparation est déconseillée aux femmes enceintes.`;
+
+  it("imports the ingredients without inventing steps, and keeps the health warning", () => {
+    const draft = recipeFromCaption(FILET)!;
+    expect(draft.problem).toBe("partial");
+    expect(draft.steps).toEqual([]);
+    expect(draft.title.value).toBeNull();
+    expect(draft.ingredients.map((i) => i.name)).toEqual(["filets mignons de porc bien frais", "gros sel", "ail en poudre", expect.stringContaining("cassonade")]);
+    expect(draft.description).toMatch(/^C’est une recette[^]*Précaution sanitaire[^]*femmes enceintes\.$/);
+  });
+
+  it("takes the name from the line after 'recette en commentaire'", () => {
+    const draft = recipeFromCaption("Recette en description 👇\nTarte aux pommes\nIngrédients :\n- 3 pommes\n- 100 g de sucre\nPréparation :\nEnfourne 30 min à 180°C.")!;
+    expect(draft).toMatchObject({ problem: "none", title: { value: "Tarte aux pommes" } });
+  });
+
+  it("separates the last ingredient from the method that follows it", () => {
+    const draft = recipeFromCaption("Meringues\nIngrédients :\n* 3 blancs d’œufs\n* 150 g de sucre. Fouette le tout. Enfourne 60 min à 100°C.")!;
+    expect(draft.ingredients).toHaveLength(2);
+    expect(draft.steps.map((x) => x.text)).toEqual(["Fouette le tout.", "Enfourne 60 min à 100°C."]);
+  });
+
+  it("leaves out a link-in-bio title and a question to the audience", () => {
+    const draft = recipeFromCaption("Lien dans le bio insta\nBoules apéritives\n- 300 g de fromage frais\n- 90 g de noix\n- Vous faites quoi au réveillon ?")!;
+    expect(draft.title.value).toBe("Boules apéritives");
+    expect(draft.ingredients).toHaveLength(2);
   });
 });
