@@ -244,7 +244,6 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
   if (screen.name === "review" && draft) {
     return (
       <main>
-        {header(backToChoice)}
         <DraftReview
           draft={draft}
           onChange={(next, answer) => {
@@ -262,6 +261,7 @@ export function AddRecipeFlow({ userId, categories, hasAi, sharedUrl = null }: P
           }}
           onMorePhoto={screen.way === "photos" && photos.length < MAX_PHOTOS ? refineWithPhoto : undefined}
           refining={refining}
+          onBack={backToChoice}
           onSave={save}
           onEdit={edit}
           saving={saving}
